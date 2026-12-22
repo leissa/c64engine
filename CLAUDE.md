@@ -61,8 +61,9 @@ one that `make` then considers up to date.
 `cartconv -c` validates the result).
 Tile data is `!bin`'d into the image at the `TILE_*` addresses, so there is no separate asset pipeline — adding a
 tile-data file means only picking an address in `lib/mem.acme` and a `!bin` in `engine.acme`.
-The area's four files — `map.bin` plus the `colors.bin`/`screen.bin`/`pixels.bin` tileset — are authored assets with no
-generator behind them, so there is nothing to run before a build; see _The map is one area_.
+The area's four files — `map.bin` plus the `colors.bin`/`screen.bin`/`pixels.bin` tileset — are checked in as built, so
+there is nothing to run before a build.
+The tileset is compiled from a `.tiles` text source by `tools/mktiles.py`, by hand and not by `make`; see _Tilesets_.
 
 Everything about the layout follows the [EasyFlash Programmer's
 Guide](http://skoe.de/easyflash/files/devdocs/EasyFlash-ProgRef.pdf);
@@ -202,13 +203,13 @@ Two consequences worth having in mind before touching the copy or scroll code:
   in the copy epilogue and it never fires, over the autopilot and over ~9000 frames of constant down+right and up+left.
 
 **An area _is_ four files**: `map.bin` plus the tileset it indexes into — `colors.bin`, `screen.bin`, `pixels.bin`.
-They are authored assets, checked in, with no generator behind them and no other representation anywhere:
-what is in the repo is what the engine loads.
-There is exactly one area, the demo one, and it uses 95 of the `TILES` = 128 slots.
+What is in the repo is what the engine loads.
+`map.bin` is authored as bytes, with no source behind it.
+The tileset has one: `assets/tiles/forest.tiles`, compiled by `tools/mktiles.py` — see _Tilesets_.
+There is exactly one area, the forest demo: its tileset fills 112 of the `TILES` = 128 slots and its map uses 74.
 
-The `.bin` files were originally cut out of a larger world atlas by a throwaway script, and both are gone: keeping a
-one-shot authoring artifact in the tree made it read like a live pipeline, which is worse than not having it.
-If a second area ever needs cutting, `git log -- map-world.bin tools/mkarea.py` has the atlas and the script.
+The area before this one was cut out of a larger world atlas by a throwaway script, and both are gone.
+`git log -- map-world.bin tools/mkarea.py` has them, but that art is not to come back — see _Tilesets_.
 
 **The tileset is per area, not global.** That is what lets `TILES` be 128: an area only references its own tiles, so
 their indices are dense `0..n-1` and each plane is `TILES` bytes wide regardless of how many are actually drawn.
@@ -234,10 +235,10 @@ map's last. The vertical bound lands on the last row the same way. Four things a
 - **`CAMERA_*_INIT` is measured, not derived**, and `MAP_INIT_COL`/`MAP_INIT_ROW` do not give it to you: the
   sub-tile offsets `TILE_COL`/`TILE_ROW` come into it too. To re-check a bound, replace `map.bin` with a uniform one,
   force one stick direction the way _Measuring the off-screen budget_ describes, run to the bound and screenshot.
-  Tile 1 is solid (all `%11`), which makes any intruding tile obvious:
+  Tile 4 of the forest tileset is solid (all `%11`), which makes any intruding tile obvious:
 
   ```bash
-  python3 -c "open('map.bin','wb').write(bytes([1])*1024)"   # and git checkout map.bin afterwards
+  python3 -c "open('map.bin','wb').write(bytes([4])*1024)"   # and git checkout map.bin afterwards
   ```
 
   Anything other than the fill tile means the bound is too generous and the read-ahead left the map; an early stop means
@@ -410,6 +411,39 @@ by the song binary and shows up as a dead engine, not a build failure — `engin
 than duplicating the copy logic. It only exercises the _row_ path, which makes it a good first check after touching
 `tiles.acme`: if the row copy is broken the screen comes up empty.
 
+### Tilesets — `tools/` and `assets/tiles/`
+
+**No art from existing games**, however it is converted: the repo is public.
+Tilesets are either authored as `.tiles` text or generated with AI image tools and converted.
+The same goes for anything whose licence would bind the repo, which rules out share-alike packs such as LPC.
+
+Everything ends in `tools/mktiles.py`, which compiles a `.tiles` source into the three tileset `.bin` files and a sheet
+PNG to look at.
+The format is one character per multicolor pixel with colours named as `lib/vic.acme` names them; the tool solves the
+`%01`/`%10`/`%11` assignment per char cell, puts the most-used colour in `%11`, cuts multi-tile objects, and generates
+wang transition tiles between two grounds.
+`mktiles.py`'s docstring documents the directives.
+Two converters produce `.tiles`/`.bin` from images:
+
+- `tools/sheet2tiles.py` cuts a gridded sheet into `.tiles` text — the path for AI-generated tile sheets.
+  Ask for a top-down sheet on a strict 16×16 grid with one dominant field colour per biome; a 16×16 source tile
+  becomes one 24×16 C64 tile, which is nearly square on screen. The output is meant to be touched up by hand.
+- `tools/img2area.py` turns a scene image straight into all four area files. It only suits field-like terrain:
+  a scene that never repeats has no tiles to share, so the reduction to 128 tiles is where it falls apart.
+
+`tools/c64gfx.py` owns the byte layout and the palette for all three, so they cannot drift apart.
+`tools/ringcheck.py` reports which visible cells the sprite pointers can still spoil and which tiles are to blame —
+the art half of _The sprite pointers sit in the screen ring_ below.
+
+**`%00` is a property of the area**, `AREA_BACKGROUND` in `engine.acme`, and it wants to be the colour the area is
+mostly made of rather than black.
+A cell has only three colours of its own, so a free field colour is what makes a field-plus-outline tile immune to the
+sprite pointers and what leaves room for two terrains to meet inside one cell.
+`forest.tiles` is authored against `GREEN`; a new tileset has to agree with `AREA_BACKGROUND`, because the `.bin` files
+do not record it.
+
+`assets/` is a scratch area and git-ignored except for `assets/tiles/*.tiles`, the only thing in it that is an input.
+
 ### The sprite pointers sit in the screen ring — `RING_PHASE`
 
 Screen memory is a **1024 byte ring** — `tiles.acme` masks a cursor's high byte with `%11111011`, and the VIC's `VC` is
@@ -437,7 +471,7 @@ Which cells they are is a free parameter, and the geometry is worth knowing befo
   evenly and a run can fall off the row.
 
 `RING_PHASE` is **544**: 32 visible, chosen on geometry alone so it holds for any map, and tie-broken on the current
-area's art (23 of the 32 land on chars that use `%01`/`%10`). The plain pairing — screen cursor 0 at `MAP_INIT` — is
+area's art of the time (23 of the 32 landed on chars that use `%01`/`%10`). On the forest area all 32 are immune — `tools/ringcheck.py`. The plain pairing — screen cursor 0 at `MAP_INIT` — is
 phase **741** and leaves **57 of 59** visible, which is what the blinking used to be. `tools/ringphase.py` enumerates
 all 1024, with `--art` for the tie-break.
 

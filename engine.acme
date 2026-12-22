@@ -174,6 +174,16 @@ SPRITES_MAX_Y    = 229 ; multiplexer gives up past this line
 ; Changing it means re-striding all three files, which the assertions further down will catch you forgetting.
 TILES            = 128
 
+; The shared %00, and a property of the area rather than of the engine.  It wants to be the colour the area is mostly
+; made of, not black, for two reasons that both come from a char cell having only three colours of its own:
+;   - a tile using nothing but %00 and %11 cannot be spoiled by the sprite pointers in the screen ring, and a flat
+;     field-plus-outline tile is exactly that.  Black as %00 makes that pairing black-plus-one, which is no use on
+;     grass, so the immunity goes unused; the field colour makes it the normal case.
+;   - two terrains can meet inside one cell.  Grass costing two colours and dirt two is four, and no transition
+;     between them is drawable at all; with the field colour free, it is three.
+; See assets/tiles/forest.tiles, which is authored against this.
+AREA_BACKGROUND  = GREEN
+
 ; copy_tile_char reads one byte per plane with abs,x and x is the tile index, so a plane that straddles a page boundary
 ; costs an extra cycle on every read past the boundary -- ten such reads per char.
 ; Measured at ~50 cycles a frame on the demo area's tile mix, and 2 raster lines on the worst frame of a sustained diagonal.
@@ -416,8 +426,11 @@ panel_frame_init
     stx SCROLL_LAST_VERTICAL
     stx SCROLL_LAST_HORIZONTAL
 
-    ldx #BLACK
+    ; The border stays black whatever the area's %00 is; the AGSP band does too, because invalid bitmap mode 2
+    ; renders every bit pair black regardless of $d021 (vic-ii.txt 3.7.3.8).
+    ldx #AREA_BACKGROUND
     stx VIC_BACKGROUND_0
+    ldx #BLACK
     stx VIC_BORDER
 
     ldx #TILE_COL_INIT

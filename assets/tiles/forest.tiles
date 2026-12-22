@@ -1,0 +1,727 @@
+# The forest tileset.
+#
+# %00 is GREEN, not black.  The shared background is the one colour every char cell gets for free, so it goes to the
+# colour the biome is mostly made of.  Two things fall out of that and both matter more than the colour itself:
+#
+#   - a tile drawn with only %00 and %11 cannot be spoiled by the sprite pointers, and a flat field-plus-outline tile
+#     is exactly that.  mktiles puts the most-used colour in %11, so an outlined tile comes out immune by itself.
+#   - two terrains can meet inside one char cell.  With black as %00, grass (green + light green) against dirt
+#     (orange + brown) is four colours and no transition is drawable at all.
+#
+# So grass costs one colour, not two, and every wang boundary below fits in the three a cell has.
+# The corollary is that black is no longer free: it is an ordinary colour here, spent on outlines.
+#
+# Budget: the sheet is 8 tiles across, so a slot is a sheet position and 128 slots is 16 rows.
+
+palette
+    g  GREEN
+    G  LIGHT_GREEN
+    .  BLACK
+    n  ORANGE
+    N  BROWN
+    b  BLUE
+    c  CYAN
+    w  GREY
+    W  LIGHT_GREY
+    d  DARK_GREY
+    y  YELLOW
+    r  LIGHT_RED
+
+background g
+
+# ---------------------------------------------------------------------------------------------------------------
+# Grounds.  Each is one colour besides the background wherever it has to meet another terrain, because that is what
+# leaves room for the other terrain in a boundary cell.  Water keeps its ripples in a separate decorative tile.
+# ---------------------------------------------------------------------------------------------------------------
+
+ground grass
+    gggggggggggg
+    ggGgggggggGg
+    gggggggggggg
+    gggggggggggg
+    gggggGGggggg
+    gggggggggggg
+    gGgggggggggg
+    gggggggggGgg
+    gggggggggggg
+    gggGgggggggg
+    gggggggggggg
+    ggggggggGggg
+    gggggggggggg
+    gGgggggGgggg
+    gggggggggggg
+    gggggggggggg
+
+ground grass_tuft
+    ggGggggGgggg
+    gGGgggggGGgg
+    gggggggggggg
+    ggggGGgggggg
+    gggGGGgggGgg
+    gggggggggggg
+    gGggggggGGgg
+    GGgggggGGGgg
+    gggggggggggg
+    ggggGgggggGg
+    gggGGGggggGG
+    gggggggggggg
+    gGGgggggGggg
+    GGGgggggGGgg
+    gggggggggggg
+    ggggggGggggg
+
+ground grass_flower
+    gggggggggggg
+    ggGgggggyygg
+    gggggggggGgg
+    ggyyggggggGg
+    gggGgggggggg
+    gggggggGgggg
+    gggggggggggg
+    gGgggggggyyg
+    ggGggggggggg
+    gggggggGGggg
+    gggyyggggggg
+    ggggGgggggGg
+    gggggggggggg
+    gGggggyyGggg
+    ggggggggGggg
+    gggggggggggg
+
+ground grass_dark
+    gggggggggggg
+    gg..ggggg..g
+    gggggggggggg
+    gggg..gggggg
+    ggggggggg..g
+    gg..gggggggg
+    gggggggggggg
+    gggggg..gggg
+    g..ggggggggg
+    gggggggg..gg
+    gggggggggggg
+    gggg..gggggg
+    gg..ggggg..g
+    gggggggggggg
+    gggggggg..gg
+    gggggggggggg
+
+ground dirt
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+
+ground water
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+
+ground stone
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+    wwwwwwwwwwww
+
+# ---------------------------------------------------------------------------------------------------------------
+# Transitions.  Sixteen tiles each, generated from the two fills: the corners of a tile decide which terrain it
+# shows, so slot = base + (nw*8 + ne*4 + sw*2 + se).  Only grass<->water can afford an outline; grass<->dirt would
+# be light green, orange, brown and black, which is one over.
+# ---------------------------------------------------------------------------------------------------------------
+
+wang grass dirt edge BLACK
+wang grass water edge BLACK
+wang dirt water edge BLACK
+
+# ---------------------------------------------------------------------------------------------------------------
+# Objects.  Everything stands on its ground: tiles are opaque, so an object's edge tiles have to contain the grass
+# they sit on, and '_' is where mktiles fills it in.  Where an object part sits next to foliage the trunk is one
+# colour, because light green plus black plus two woods is four.
+# ---------------------------------------------------------------------------------------------------------------
+
+object big_tree 2x2 on grass
+    ________________________
+    ________________________
+    _________......_________
+    _______.GGGGGGGG._______
+    _____.GGGGGGGGGGGG._____
+    ____.GGGGGGGGGGGGGG.____
+    ___.GGGGGGGGGGGGGGGG.___
+    ___.GGGGGGGGGGGGGGGG.___
+    __.GGGGGGGGGGGGGGGGGG.__
+    __.GGGGGGGGGGGGGGGGGG.__
+    __.GGGGGGGGGGGGGGGGGG.__
+    __.GGGGGGGGGGGGGgggGG.__
+    __.GGGGGGGGGGGGggggGG.__
+    __.GGGGGGGGGGGgggggGG.__
+    ___.GGGGGGGGGggggGGG.___
+    ___.GGGGGGGGGGggGGGG.___
+    ____.GGGGGGGGGGGGGG.____
+    _____.GGGGGGGGGGGG._____
+    _______.GGGGGGGG._______
+    _________......_________
+    _________.nnnn._________
+    _________.nnnn._________
+    _________.nnnn._________
+    _________.nnnn._________
+    _________.nnnn._________
+    _________.nnnn._________
+    _________.nnnn._________
+    ________..nnnn..________
+    _______.nnnnnnnn._______
+    ________........________
+    ________________________
+    ________________________
+
+object pine 1x2 on grass
+    ____________
+    ____.....___
+    ____.GGG.___
+    ____.GGG.___
+    ___.GGGGG.__
+    ___.GGGGG.__
+    __.GGGGGGG._
+    __.GGGGGGG._
+    __.GGGGGGG._
+    _.GGGGGGGGG.
+    _.GGGGGGGGG.
+    _.GGGGgggGG.
+    _.GGGGggGGG.
+    __.GGGGGGG._
+    ___.......__
+    ____.nn.____
+    ____.nn.____
+    ____.nn.____
+    ____.nn.____
+    ___..nn..___
+    ___.nnnn.___
+    ____....____
+    ____________
+    ____________
+    ____________
+    ____________
+    ____________
+    ____________
+    ____________
+    ____________
+    ____________
+    ____________
+
+object bush 1x1 on grass
+    ____________
+    ____________
+    ____________
+    ____________
+    ____________
+    ___......___
+    __.GGGGGG.__
+    _.GGGGGGGG._
+    _.GGGGGGGG._
+    _.GGGGggGG._
+    __.GGgggG.__
+    ___......___
+    ____________
+    ____________
+    ____________
+    ____________
+
+# The small props are drawn on plain field rather than on '_'.  A prop with two woods plus its outline already
+# spends all three colours, so a grass tuft landing in the same char cell would be a fourth.
+object stump 1x1
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    ggg......ggg
+    ggg.NnnN.ggg
+    ggg.nnnn.ggg
+    ggg.nnnn.ggg
+    ggg.NnnN.ggg
+    ggg......ggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+
+object rock 1x1
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggg....gggg
+    ggg.WWWw.ggg
+    gg.WWwwww.gg
+    gg.WwwwwW.gg
+    gg.wwwwww.gg
+    gg.......ggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+
+object big_rock 2x2
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggg........gggggggg
+    ggggg...WWWWWWWW...ggggg
+    gggg.WWWWWWWWWWWWWW.gggg
+    ggg.WWWWWWWWWWWWWWWW.ggg
+    gg.WWWWWWWWWwwwwwwwww.gg
+    gg.WWWWWWWWWWwwwwwwww.gg
+    gg.WWWWWWwwwwwwwwwwww.gg
+    gg.WWWWwwwwwwwwwwwwww.gg
+    gg.WWwwwwwwwwwwwwwwww.gg
+    gg.wwwwwwwwwwwwwwwwww.gg
+    gg.wwwwwwwwwwwwwwwwww.gg
+    ggg.wwwwwwwwwwwwwwww.ggg
+    gggg.wwwwwwwwwwwwww.gggg
+    ggggg..............ggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+
+object cave 2x2
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggg............gggggg
+    gggg..WWWWWWWWWWWW..gggg
+    ggg.WWWWWWWWWWWWWWWW.ggg
+    gg.WWWWWW......WWWWWW.gg
+    gg.WWWWW........WWWWW.gg
+    gg.WWWW..........WWWW.gg
+    gg.wwww..........wwww.gg
+    gg.wwww..........wwww.gg
+    gg.wwww..........wwww.gg
+    gg.wwww..........wwww.gg
+    gg.wwww..........wwww.gg
+    gg.wwww..........wwww.gg
+    gg.wwww..........wwww.gg
+    ggg.www..........www.ggg
+    gggg................gggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+
+object hut 2x2
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggg........gggggggg
+    gggggg..NNNNNNNN..gggggg
+    gggg..NNNNNNNNNNNN..gggg
+    gg..NNNNNNNNNNNNNNNN..gg
+    g..NNNNNNNNNNNNNNNNNN..g
+    .NNNNNNNNNNNNNNNNNNNNNN.
+    ........................
+    gg.nnnnnnnnnnnnnnnnnn.gg
+    gg.nnnnnnnnnnnnnnnnnn.gg
+    gg.nnnnn......nnnnnnn.gg
+    gg.nnnnn......nnnnnnn.gg
+    gg.nnnnn......nnnnnnn.gg
+    gg.nnnnn......nnnnnnn.gg
+    gg.nnnnn......nnnnnnn.gg
+    gg.nnnnn......nnnnnnn.gg
+    gg.nnnnn......nnnnnnn.gg
+    gg....................gg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+
+object dead_tree 1x2
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gg.gggggg.gg
+    gg.ggggg..gg
+    ggg.gggg.ggg
+    gggg.nn.gggg
+    ggg..nn..ggg
+    gg.g.nn.g.gg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    ggg..nn..ggg
+    gg.nnnnnn.gg
+    ggg......ggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+
+object log 2x1
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    ggg..................ggg
+    gg.nnnnnnnnnnnnnnnnnn.gg
+    gg.NNNNNNNNNNNNNNNNNN.gg
+    gg.nnnnnnnnnnnnnnnnnn.gg
+    gg.NNNNNNNNNNNNNNNNNN.gg
+    ggg..................ggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+    gggggggggggggggggggggggg
+
+object bridge 2x1
+    bbbbbbbbbbbbbbbbbbbbbbbb
+    bbbbbbbbbbbbbbbbbbbbbbbb
+    ........................
+    nnnnnnnnnnnnnnnnnnnnnnnn
+    nn.nnn.nnn.nnn.nnn.nnnnn
+    nnnnnnnnnnnnnnnnnnnnnnnn
+    nn.nnn.nnn.nnn.nnn.nnnnn
+    nnnnnnnnnnnnnnnnnnnnnnnn
+    nn.nnn.nnn.nnn.nnn.nnnnn
+    nnnnnnnnnnnnnnnnnnnnnnnn
+    nn.nnn.nnn.nnn.nnn.nnnnn
+    nnnnnnnnnnnnnnnnnnnnnnnn
+    ........................
+    bbbbbbbbbbbbbbbbbbbbbbbb
+    bbbbbbbbbbbbbbbbbbbbbbbb
+    bbbbbbbbbbbbbbbbbbbbbbbb
+
+object fern 1x1
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    ggggg.gggggg
+    gggg.G.ggggg
+    ggg.GGG.gggg
+    gg.GgGgG.ggg
+    gg.GgGgG.ggg
+    ggg.GGG.gggg
+    gggg.G.ggggg
+    ggggg.gggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+
+object mushroom 1x1
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    ggg......ggg
+    gg.rrrrrr.gg
+    gg.rrrrrr.gg
+    ggg......ggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    ggg......ggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+
+object flowers 1x1
+    gggggggggggg
+    gggggggggggg
+    ggggyyggyygg
+    gggyyyggyygg
+    ggggGgggGggg
+    gggggGggGggg
+    ggyyggggggyy
+    ggyyggGgggyy
+    ggggGgGgGggg
+    gggggggggggg
+    ggyyggggyygg
+    ggyyggggyygg
+    gggGgggggGgg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+
+object tall_grass 1x1
+    gggggggggggg
+    ggGgggggGggg
+    ggGggGggGggg
+    ggGggGggGgGg
+    gGGggGggGgGg
+    gGGgGGgGGgGg
+    gGGgGGgGGgGg
+    GGGgGGgGGGGg
+    gggggggggggg
+    ggGgggGggggg
+    ggGggGGggGgg
+    gGGggGGggGgg
+    gGGgGGGgGGgg
+    GGGgGGGgGGgg
+    GGGgGGGgGGGg
+    gggggggggggg
+
+object sign 1x1
+    gggggggggggg
+    gggggggggggg
+    ggg........g
+    gg.nnnnnnn.g
+    gg.nNNNNNn.g
+    gg.nnnnnnn.g
+    ggg........g
+    ggggg.n.gggg
+    ggggg.n.gggg
+    ggggg.n.gggg
+    gggggg..gggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+
+object chest 1x1
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    ggg......ggg
+    gg.nnnnnn.gg
+    gg.nnnnnn.gg
+    gg........gg
+    gg.nnnnnn.gg
+    gg.nnynnn.gg
+    gg.nnynnn.gg
+    gg.nnnnnn.gg
+    ggg......ggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+
+object water_ripple 1x1
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbccbbbbbbbb
+    bbbbbbbbccbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbccbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbccbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbccbb
+    bbbbbbbbbbbb
+    bbbbccbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+
+object lily 1x1
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbb....bbbb
+    bbb.GGGG.bbb
+    bb.GGGGGG.bb
+    bb.GGGGGG.bb
+    bbb.GGGG.bbb
+    bbbb....bbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+    bbbbbbbbbbbb
+
+object berry_bush 1x1
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    ggg......ggg
+    gg.GGrGGG.gg
+    g.GGGGGrGG.g
+    g.GrGGGGGG.g
+    g.GGGGGrGG.g
+    gg.GrGGGG.gg
+    ggg......ggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+
+object crate 1x1
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gg........gg
+    gg.nnnnnn.gg
+    gg.nNNNNn.gg
+    gg.nNnnNn.gg
+    gg.nNnnNn.gg
+    gg.nNNNNn.gg
+    gg.nnnnnn.gg
+    gg........gg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+
+object stone_path 1x1
+    WWW.wwww.WWW
+    WWW.wwww.WWW
+    WWW.wwww.WWW
+    ............
+    ww.WWWW.wwww
+    ww.WWWW.wwww
+    ww.WWWW.wwww
+    ............
+    WWW.wwww.WWW
+    WWW.wwww.WWW
+    WWW.wwww.WWW
+    ............
+    ww.WWWW.wwww
+    ww.WWWW.wwww
+    ww.WWWW.wwww
+    ............
+
+object fence_h 1x1
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    ............
+    nnnnnnnnnnnn
+    nnnnnnnnnnnn
+    ............
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+
+object fence_v 1x1
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+
+object fence_post 1x1
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggggggggggg
+    gggg....gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg.nn.gggg
+    gggg....gggg
+    gggggggggggg
+
+wang grass stone edge BLACK

@@ -9,3 +9,14 @@ labels.vice
 **/__pycache__
 regress
 regress-*
+
+# No art from existing games, and nothing whose licence would bind the repo: tilesets are authored here or generated.
+# ripper/ is the retired private repo that held ripped sheets; it stays out even while it still exists on disk.
+rips/
+ripper/
+
+# assets/ is a scratch area -- reference images, generated scenes, previews, test builds.
+# Only the .tiles sources are inputs to anything, so only assets/tiles/ is tracked, and not the sheets mktiles renders.
+/assets/*
+!/assets/tiles/
+/assets/tiles/*.png
