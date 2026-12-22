@@ -87,8 +87,8 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
     The camera is clamped to it, so the scroll stops at the edges.
 
   These four files *are* the area, checked in as built.
-  The tileset is compiled from `assets/tiles/forest.tiles` by `tools/mktiles.py`; `tools/sheet2tiles.py` converts a
-  gridded tile sheet into that format.
+  They are exported from the `demo` area in `assets/areas/` and the `forest` tileset in `assets/tilesets/`, which
+  `tools/editor.py` edits; `tools/sheet2tiles.py` and `tools/mktiles.py` get a tile sheet or `.tiles` source into it.
   The tileset is per area rather than global, which is why its indices are dense: the demo tileset fills 112 of the
   `TILES` = 128 slots, and a tileset per area costs nothing on a 1 MiB cartridge.
   Areas that share a look can share one.

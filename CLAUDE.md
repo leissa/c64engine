@@ -63,7 +63,8 @@ Tile data is `!bin`'d into the image at the `TILE_*` addresses, so there is no s
 tile-data file means only picking an address in `lib/mem.acme` and a `!bin` in `engine.acme`.
 The area's four files — `map.bin` plus the `colors.bin`/`screen.bin`/`pixels.bin` tileset — are checked in as built, so
 there is nothing to run before a build.
-The tileset is compiled from a `.tiles` text source by `tools/mktiles.py`, by hand and not by `make`; see _Tilesets_.
+They are exported from `assets/areas/` and `assets/tilesets/` by `tools/editor.py`, by hand and not by `make`; see
+_Tilesets and areas_.
 
 Everything about the layout follows the [EasyFlash Programmer's
 Guide](http://skoe.de/easyflash/files/devdocs/EasyFlash-ProgRef.pdf);
@@ -203,13 +204,13 @@ Two consequences worth having in mind before touching the copy or scroll code:
   in the copy epilogue and it never fires, over the autopilot and over ~9000 frames of constant down+right and up+left.
 
 **An area _is_ four files**: `map.bin` plus the tileset it indexes into — `colors.bin`, `screen.bin`, `pixels.bin`.
-What is in the repo is what the engine loads.
-`map.bin` is authored as bytes, with no source behind it.
-The tileset has one: `assets/tiles/forest.tiles`, compiled by `tools/mktiles.py` — see _Tilesets_.
-There is exactly one area, the forest demo: its tileset fills 112 of the `TILES` = 128 slots and its map uses 74.
+They are what the engine loads, and they are export output of the `demo` area in `assets/areas/`, drawn with the
+`forest` tileset — see _Tilesets and areas_.
+The engine knows exactly one area; the editor already keeps several, and export picks which one the build gets.
+The `forest` tileset fills 112 of the `TILES` = 128 slots and the `demo` map uses 74.
 
 The area before this one was cut out of a larger world atlas by a throwaway script, and both are gone.
-`git log -- map-world.bin tools/mkarea.py` has them, but that art is not to come back — see _Tilesets_.
+`git log -- map-world.bin tools/mkarea.py` has them, but that art is not to come back — see _Tilesets and areas_.
 
 **The tileset is per area, not global.** That is what lets `TILES` be 128: an area only references its own tiles, so
 their indices are dense `0..n-1` and each plane is `TILES` bytes wide regardless of how many are actually drawn.
@@ -238,7 +239,7 @@ map's last. The vertical bound lands on the last row the same way. Four things a
   Tile 4 of the forest tileset is solid (all `%11`), which makes any intruding tile obvious:
 
   ```bash
-  python3 -c "open('map.bin','wb').write(bytes([4])*1024)"   # and git checkout map.bin afterwards
+  python3 -c "open('map.bin','wb').write(bytes([4])*1024)"   # and git checkout map.bin, or re-export, afterwards
   ```
 
   Anything other than the fill tile means the bound is too generous and the read-ahead left the map; an early stop means
@@ -411,17 +412,31 @@ by the song binary and shows up as a dead engine, not a build failure — `engin
 than duplicating the copy logic. It only exercises the _row_ path, which makes it a good first check after touching
 `tiles.acme`: if the row copy is broken the screen comes up empty.
 
-### Tilesets — `tools/` and `assets/tiles/`
+### Tilesets and areas — `tools/editor.py` and `assets/`
 
 **No art from existing games**, however it is converted: the repo is public.
 Tilesets are either authored as `.tiles` text or generated with AI image tools and converted.
 The same goes for anything whose licence would bind the repo, which rules out share-alike packs such as LPC.
 
-Everything ends in `tools/mktiles.py`, which compiles a `.tiles` source into the three tileset `.bin` files and a sheet
-PNG to look at.
-The format is one character per multicolor pixel with colours named as `lib/vic.acme` names them; the tool solves the
-`%01`/`%10`/`%11` assignment per char cell, puts the most-used colour in `%11`, cuts multi-tile objects, and generates
-wang transition tiles between two grounds.
+**The source of truth is the editor's format**, described in `tools/c64area.py`:
+a tileset is `assets/tilesets/<name>.tileset` — JSON, one hex VIC colour per multicolor pixel, the `%00` by name — and an
+area is `assets/areas/<name>.map` (the 1024 map bytes as they stand) plus `<name>.area` naming its tileset.
+Storing colours rather than bit pairs is what makes a tileset editable: which colour lands in `%01`, `%10` or `%11` is
+decided at export, the way `mktiles` decides it, most-used in `%11`.
+**A slot is its sheet position** (8 across) and only moves when the editor moves it, renumbering every area that uses
+the tileset — so map bytes stay valid across tileset edits, which `mktiles`' packing could not promise.
+
+`tools/editor.py` (PySide6) edits both and refuses what the hardware cannot show — a fourth colour in a char cell — and
+outlines the sprite-pointer cells of `RING_PHASE`, in magenta where the tile placed there will blink.
+**The root `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin` are export output**, written by the editor's Ctrl+E or
+`tools/c64area.py export <area>`, and still checked in so the build needs no Python.
+Edit the area, not them: an edit to the `.bin` files is lost on the next export.
+Exporting the `demo` area reproduces the checked-in files byte for byte, which is the test of the encoder.
+`tools/c64area.py check` validates every tileset and area and lists blinking pointer cells.
+
+`tools/mktiles.py` compiles a `.tiles` text source — one character per multicolor pixel, multi-tile objects, generated
+wang transition sets — and is now an import format: `tools/c64area.py import-tiles` turns its output into a tileset,
+keeping its slots and block names.
 `mktiles.py`'s docstring documents the directives.
 Two converters produce `.tiles`/`.bin` from images:
 
@@ -439,10 +454,10 @@ the art half of _The sprite pointers sit in the screen ring_ below.
 mostly made of rather than black.
 A cell has only three colours of its own, so a free field colour is what makes a field-plus-outline tile immune to the
 sprite pointers and what leaves room for two terrains to meet inside one cell.
-`forest.tiles` is authored against `GREEN`; a new tileset has to agree with `AREA_BACKGROUND`, because the `.bin` files
-do not record it.
+A tileset records its `%00`, the `.bin` files do not, so export checks it against `AREA_BACKGROUND` and the editor
+offers to rewrite that line; `forest` is drawn against `GREEN`.
 
-`assets/` is a scratch area and git-ignored except for `assets/tiles/*.tiles`, the only thing in it that is an input.
+`assets/` is git-ignored except for `tilesets/`, `areas/` and `tiles/*.tiles`, the only things in it that are inputs.
 
 ### The sprite pointers sit in the screen ring — `RING_PHASE`
 

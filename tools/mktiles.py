@@ -273,6 +273,42 @@ def pack(blocks):
     return max(skyline), places
 
 
+def compile_tiles(source):
+    """Compile a .tiles file to the sheet's three planes, as (pixels, screen, color, bg, blocks, places, rows).
+
+    The planes are full TILES-slot arrays indexed by slot; a slot nothing was packed into stays all zero.
+    """
+    palette, bg, blocks = parse(source)
+    rows, places = pack(blocks)
+    if rows * SHEET_COLS > TILES:
+        raise TilesError(f"{source}: the sheet needs {rows * SHEET_COLS} slots but TILES is {TILES}")
+
+    # Grounds have to be resolved before anything composites over them, and they are 1x1 by construction.
+    grounds = {}
+    for b in blocks:
+        if b.kind == "ground":
+            grounds[b.name] = block_pixels(source, b, palette)
+
+    sheet_pixels = np.zeros((TILES, gfx.TILE_CHARS, ROWS_PER_CHAR), dtype=np.uint8)
+    sheet_screen = np.zeros((TILES, gfx.TILE_CHARS), dtype=np.uint8)
+    sheet_color = np.zeros((TILES, gfx.TILE_CHARS), dtype=np.uint8)
+
+    for b, (py, px) in zip(blocks, places):
+        if b.kind == "wang":
+            art = wang_pixels(source, b, grounds)
+        else:
+            art = composite(source, b, block_pixels(source, b, palette), grounds)
+        pixels, screen, color = encode(source, b, art, bg)
+        for r in range(b.h):
+            for c in range(b.w):
+                slot = (py + r) * SHEET_COLS + px + c
+                sheet_pixels[slot] = pixels[r * b.w + c]
+                sheet_screen[slot] = screen[r * b.w + c]
+                sheet_color[slot] = color[r * b.w + c]
+
+    return sheet_pixels, sheet_screen, sheet_color, bg, blocks, places, rows
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("source", help="the .tiles file")
@@ -283,36 +319,13 @@ def main():
     a = p.parse_args()
     gfx.configure(a.palette)
 
-    palette, bg, blocks = parse(a.source)
-    rows, places = pack(blocks)
-    if rows * SHEET_COLS > TILES:
-        raise TilesError(f"{a.source}: the sheet needs {rows * SHEET_COLS} slots but TILES is {TILES}")
-
-    # Grounds have to be resolved before anything composites over them, and they are 1x1 by construction.
-    grounds = {}
-    for b in blocks:
-        if b.kind == "ground":
-            grounds[b.name] = block_pixels(a.source, b, palette)
-
-    sheet_pixels = np.zeros((TILES, gfx.TILE_CHARS, ROWS_PER_CHAR), dtype=np.uint8)
-    sheet_screen = np.zeros((TILES, gfx.TILE_CHARS), dtype=np.uint8)
-    sheet_color = np.zeros((TILES, gfx.TILE_CHARS), dtype=np.uint8)
+    sheet_pixels, sheet_screen, sheet_color, bg, blocks, places, rows = compile_tiles(a.source)
     index = np.zeros((rows, SHEET_COLS), dtype=np.int64)
     used = 0
-
     for b, (py, px) in zip(blocks, places):
-        if b.kind == "wang":
-            art = wang_pixels(a.source, b, grounds)
-        else:
-            art = composite(a.source, b, block_pixels(a.source, b, palette), grounds)
-        pixels, screen, color = encode(a.source, b, art, bg)
         for r in range(b.h):
             for c in range(b.w):
-                slot = (py + r) * SHEET_COLS + px + c
-                sheet_pixels[slot] = pixels[r * b.w + c]
-                sheet_screen[slot] = screen[r * b.w + c]
-                sheet_color[slot] = color[r * b.w + c]
-                index[py + r, px + c] = slot
+                index[py + r, px + c] = (py + r) * SHEET_COLS + px + c
                 used += 1
 
     gfx.write_tileset(a.out, sheet_pixels, sheet_screen, sheet_color)

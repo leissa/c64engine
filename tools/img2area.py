@@ -17,10 +17,10 @@ Three lossy steps happen in a row and each one is worth seeing separately, which
 The %11 preference from README.md is free here, so it is applied: within a cell the most-used color goes to %11, so
 the cells a sprite pointer can spoil lose their least-used color rather than their dominant one.
 
-  tools/img2area.py assets/forest.jpg --cols 32          # the image is the whole area
-  tools/img2area.py assets/forest.jpg --cols 13          # ... one screen wide, wrapped to fill the area
-  tools/img2area.py assets/ice.jpg --bg auto             # let it pick the shared background color
-  tools/img2area.py assets/forest.jpg -o /tmp/forest     # write the four files somewhere other than the tree
+  tools/img2area.py scene.jpg --cols 32          # the image is the whole area
+  tools/img2area.py scene.jpg --cols 13          # ... one screen wide, wrapped to fill the area
+  tools/img2area.py scene.jpg --bg auto          # let it pick the shared background color
+  tools/img2area.py scene.jpg -o /tmp/scene      # write the four files somewhere other than the tree
 """
 import argparse
 import os

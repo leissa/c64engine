@@ -15,8 +15,10 @@ regress-*
 rips/
 ripper/
 
-# assets/ is a scratch area -- reference images, generated scenes, previews, test builds.
-# Only the .tiles sources are inputs to anything, so only assets/tiles/ is tracked, and not the sheets mktiles renders.
+# Only the editor's tilesets and areas and the .tiles sources in assets/ are inputs to anything; keep source art and
+# previews out of the tree.  mktiles renders its sheet next to the source by default, hence the *.png.
 /assets/*
+!/assets/tilesets/
+!/assets/areas/
 !/assets/tiles/
 /assets/tiles/*.png
