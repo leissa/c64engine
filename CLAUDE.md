@@ -89,7 +89,7 @@ Highlights:
 - VIC uses bank 3 (`$c000-$ffff`): bitmap at `$c000`, screen at `$e000`, sprite frames at `$e400`.
   Sprite pointers live at `SPRITE_PTR = SCREEN+$0400-8`.
 - The area's tileset is `TILE_COLOR`/`TILE_SCREEN` (768 bytes each) and `TILE_PIXELS` (`$9600-$adff`, 6k), each base a multiple of `TILES` — see _Tile copying_ for why that alignment is worth raster lines.
-  `$ae00-$bfff` is free and so is `$3400-$8fff`, so RAM is not the constraint here; the code segment's ~1k against `SONG_DATA` is.
+  `$ae00-$bfff` is free and so is `$3600-$8fff` — `$3400-$357f` is the map's guard band, see _The camera_ — so RAM is not the constraint here; the code segment's ~1k against `SONG_DATA` is.
   The 4k of RAM under the I/O area is part of the bitmap, so `tiles.acme` toggles `RAM_ROM_SELECTION` to `ALL_RAM` around pixel writes.
 - `$0200-$07ff` belongs to the cartridge boot: `EF_COPIER` (the relocated copier), `EF_TBL_RAM` (the chunk table,
   lifted out of bank 1 because the copier switches banks as it walks), `EAPI_RAM` (reserved, see below) and `EF_BUFFER`
@@ -199,9 +199,10 @@ Two consequences worth having in mind before touching the copy or scroll code:
   still just `adc #>TILE_MAP` on the high byte.
 - **A tile step is not an `inc`.** Along the map that is ±1 with a carry, down it is ±`AREA_COLS` with a carry.
   `scroll.acme` does it with `wrap_add`/`wrap_sub` and a `MAP_PAGES` mask, so a cursor physically cannot address outside
-  the map; `tiles.acme`'s `+step_map_ptr` does it unmasked inside a single copy, which is safe because the camera clamp
-  below bounds how far a copy can walk. Verified: instrument `MAP_POS_HI_TMP` against `TILE_MAP .. TILE_MAP+MAP_PAGES`
-  in the copy epilogue and it never fires, over the autopilot and over ~9000 frames of constant down+right and up+left.
+  the map; `tiles.acme`'s `+step_map_ptr` does it unmasked inside a single copy, which is safe because of the guard
+  band after the map — see _The camera_ below. Verified: instrument `MAP_POS_HI_TMP`/`_LO_TMP` against `TILE_MAP` ..
+  the end of the guard band in the copy epilogue and it never fires, over ~6500 frames of the stick going round all four
+  corners of the camera's range, 256 frames per diagonal.
 
 **An area _is_ four files**: `map.bin` plus the tileset it indexes into — `colors.bin`, `screen.bin`, `pixels.bin`.
 They are what the engine loads, and they are export output of the `demo` area in `assets/areas/`, drawn with the
@@ -218,34 +219,47 @@ A megabyte of flash makes a tileset per area free, and areas that share a look c
 One thing follows: **a map index means nothing outside its own area**, so nothing may compare an index in one area's
 `map.bin` against another's.
 
-**The camera is real state**: `CAMERA_X_*`/`CAMERA_Y_*` in `lib/mem.acme`, 16-bit, in pixels into the map. It only
-exists to clamp the scroll — `JOYSTICK` guards each of its four `SCROLL_*` calls with `+scroll_towards_max` /
-`+scroll_towards_zero`, which skip the scroll at the bound and otherwise step the camera by `SCROLL_SPEED`.
+### The camera — the whole area is visible, and nothing outside it
 
-**The clamp is now the only thing keeping reads inside the map**, since there is nothing outside it — walk past the edge
-and you read whatever follows `TILE_MAP`. It is exact rather than approximate, which is why that works: at
-`CAMERA_X_MAX` the window covers chars 53-92 of the map's 96, and `COPY_TILES`' one-tile read-ahead reaches char 95, the
-map's last. The vertical bound lands on the last row the same way. Four things about it that are not obvious:
+**The camera is real state**: `CAMERA_X_*`/`CAMERA_Y_*` in `lib/mem.acme`, 16-bit, and it is **the map pixel at the
+top left of what is visible**. It only exists to clamp the scroll — `JOYSTICK` guards each of its four `SCROLL_*` calls
+with `+scroll_towards_max` / `+scroll_towards_zero`, which skip the scroll at the bound and otherwise step the camera by
+`SCROLL_SPEED`.
+
+Because it is the visible picture's corner, the bounds are simply 0 and the map's size less `VISIBLE_W`×`VISIBLE_H`:
+every pixel of the area can be shown and no pixel outside it ever is. `VISIBLE_W` = 304 and `VISIBLE_H` = 165 are
+measured, not derived — the AGSP band covers the top of the display window and pushes the last rows of screen matrix
+past the bottom border, 38 column mode clips the sides, and the edge cases are a pixel either way.
+
+**The picture is smaller than the screen matrix, so the copies fill cells around it that are never displayed**, and at
+the clamps those cells lie past the map's edge. Two things make that harmless:
+
+- **The map cursors wrap**: `scroll.acme` steps them with `wrap_add`/`wrap_sub` modulo the map, so a cursor left of
+  column 0 or above row 0 addresses the opposite side.
+- **The guard band**: `engine.acme` links the map's first `TILE_MAP_GUARD_ROWS` = 12 rows again straight after it, at
+  `$3400-$357f`. A copy steps its own pointer forward unmasked, up to 12 tile rows for a column copy, and the guard
+  makes what it reads past the last row the wrapped map rather than whatever follows `TILE_MAP` — valid tile indices,
+  so the plane reads stay inside their page (see _Tile copying_). It costs nothing at runtime, only 384 bytes.
+
+What those cells show is the opposite edge of the area, and no camera position displays them.
+
+Four things about the clamp that are not obvious:
 
 - **`init_screen` deliberately bypasses it**, calling `SCROLL_L` directly. The startup fill scrolls a whole
   screen width and must not be clamped; `CAMERA_*_INIT` is then written after the fill to match where it left the
   camera.
-- **The bounds deduct a whole tile** beyond the screen size, because `COPY_TILES` works one tile ahead of the window.
-  Without that the trailing edge shows the tile past the map — a sliver a few pixels wide at the very edge of the
-  screen, easy to miss.
+- **At `SCROLL_SPEED` 2 the camera keeps `CAMERA_*_INIT`'s parity**, and `+scroll_towards_max` stops a step short of a
+  bound rather than stepping past it. So a bound of the other parity costs a pixel of map at that edge and never shows
+  a pixel outside it. Today that is one pixel at the left, right and top, and none at the bottom. Making the start
+  even would need an odd soft-scroll start, which the half-way copy trigger does not tolerate at speed 2.
 - **`CAMERA_*_INIT` is measured, not derived**, and `MAP_INIT_COL`/`MAP_INIT_ROW` do not give it to you: the
-  sub-tile offsets `TILE_COL`/`TILE_ROW` come into it too. To re-check a bound, replace `map.bin` with a uniform one,
-  force one stick direction the way _Measuring the off-screen budget_ describes, run to the bound and screenshot.
-  Tile 4 of the forest tileset is solid (all `%11`), which makes any intruding tile obvious:
-
-  ```bash
-  python3 -c "open('map.bin','wb').write(bytes([4])*1024)"   # and git checkout map.bin, or re-export, afterwards
-  ```
-
-  Anything other than the fill tile means the bound is too generous and the read-ahead left the map; an early stop means
-  it is too tight. All four directions, since the horizontal and vertical read-ahead differ.
-- **`MAP_INIT_*` is what the camera is calibrated against.** Moving the initial cursor invalidates `CAMERA_*_INIT`, so
-  re-measure both together.
+  sub-tile offsets `TILE_COL`/`TILE_ROW` come into it too. It is what calibrates the camera against the picture.
+  **`MAP_INIT_*` is what it is calibrated against**, so moving the initial cursor invalidates it — re-measure both.
+- **`tools/camcheck.py` re-measures all of it**: it builds an area whose border is a different solid colour on each side,
+  and reads the colour runs off screenshots parked in two corners; its docstring has the recipe. A wrapped colour at an
+  edge means the bound is too generous, a short edge run means map is hidden. Neither `RING_PHASE` nor the copy code
+  moves the picture against the camera — the derived `HARD_*_INIT` keep it in place, and a phase change was checked this
+  way — but anything that changes the AGSP band, the borders or `init_screen` needs a re-run.
 
 ### Sprites
 
@@ -478,21 +492,21 @@ Which cells they are is a free parameter, and the geometry is worth knowing befo
 - They land in **runs of up to 8 consecutive chars within one map row**, in clusters of two or three adjacent rows, and
   the clusters repeat **every 26 rows**: `26*SCREEN_COLS = 1040 = 1024 + 16`, the same 16 chars `INCREMENT_HARD_Y`
   corrects `HARD_X` by on a Y wrap.
-- Only **one cluster fits** in the frame of the area the camera clamp and the AGSP band never show, because the clamp
-  hides rows 0-1 and 60-63 and the clusters are 26 rows apart. So **32 cells stay visible whatever the phase** — the
-  phase cannot fix this alone, it can only halve it. Getting below 32 needs the art (`%00`/`%11` only) or a real fix
-  such as the `$d01b` mask.
-- The total number of cells varies with the phase (32-64), because the area's 96 char columns do not tile the ring
-  evenly and a run can fall off the row.
+- **Every one of them can be seen**: the camera reaches each edge of the area (see _The camera_), so no phase can park
+  a cluster out of sight. What the phase still decides is how many land on the map at all — **32 to 64**, because the
+  area's 96 char columns do not tile the ring evenly and a run can fall off the end of a row. Getting below 32 needs
+  the art (`%00` plus one colour per affected cell) or a real fix such as the `$d01b` mask.
 
-`RING_PHASE` is **544**: 32 visible, chosen on geometry alone so it holds for any map, and tie-broken on the current
-area's art of the time (23 of the 32 landed on chars that use `%01`/`%10`). On the forest area all 32 are immune — `tools/ringcheck.py`. The plain pairing — screen cursor 0 at `MAP_INIT` — is
-phase **741** and leaves **57 of 59** visible, which is what the blinking used to be. `tools/ringphase.py` enumerates
-all 1024, with `--art` for the tie-break.
+`RING_PHASE` is **344**: one of the 11 phases with 32 cells, chosen on that alone so it holds for any map, and
+tie-broken on the current area's art — 6 of its 32 cells blink on the `demo` map, `tools/ringcheck.py` names them.
+Before the camera reached the edges it was 544, which parked 24 of its 56 cells in the rows the clamp used to hide;
+with those rows visible it would show all 56. The plain pairing — screen cursor 0 at `MAP_INIT` — is phase **741**
+with **59**. `tools/ringphase.py` enumerates all 1024, with `--art` for the tie-break.
 
-The **exact cells of the configured phase are tabulated in `README.md`** — seven runs of eight, of which rows 61-63 are
-the ones nothing can show. `tools/ringphase.py --phase 544 --art` prints that table in the shape the README carries it,
-so regenerate rather than hand-edit it.
+The **exact cells of the configured phase are tabulated in `README.md`** — four runs of eight.
+`tools/ringphase.py --phase 344 --art` prints that table in the shape the README carries it, so regenerate rather than
+hand-edit it. Checked on the hardware for 344: with a two-colour interior tile, the cells that come up wrong in a parked
+screenshot are exactly the predicted runs on map rows 15 and 16, plus sprites.
 
 **Rotating the phase means moving the write cursors and the AGSP origin together.** `RING_INIT`, `PIXEL_INIT`,
 `HARD_X_INIT` and `HARD_Y_INIT` all derive from `RING_PHASE` in `engine.acme`, because the display starts at ring offset
@@ -630,7 +644,8 @@ Two ways to get a confidently wrong answer here, both learned the hard way:
 - **A constant direction no longer works — the camera clamp stops it.**
   `lda #$f5` (down+right) runs into the bound after ~19 tiles and then scrolls nothing at all, so the rest of the run measures a static screen:
   a build whose real answer is 46 read as "finishes before line 5".
-  Alternate instead, e.g. `inc $3400` / `lda $3400` / `and #$40` to choose between `#$f5` (down+right) and `#$fa` (up+left) every 64 frames.
+  Alternate instead, e.g. `inc $3600` / `lda $3600` / `and #$40` to choose between `#$f5` (down+right) and `#$fa` (up+left) every 64 frames.
+  (`$3600`, not `$3400` as this recipe used to say: `$3400` is the map's guard band now.)
   That is a sustained diagonal with a direction reversal thrown in, and it keeps copying forever inside the clamp.
   Give the inserted code named labels rather than ACME's anonymous `+`/`-`, or it captures the surrounding branches.
 - **A jam does not suppress the exit screenshot**, so presence of the `.png` is not a pass.
@@ -654,9 +669,17 @@ chars per frame. Reference points, all diagonal:
 The last two rows are one build apart and were each confirmed by a repeat pass, so they also calibrate the two workloads against each other:
 the alternating stick is the harsher of the two, and the old ~43 reading was optimistic.
 
-So at `SCROLL_SPEED` 2 there are **three raster lines of headroom left**, and the flat-map cursor arithmetic
+So on that workload there are three raster lines of headroom at `SCROLL_SPEED` 2, and the flat-map cursor arithmetic
 (`+step_map_ptr`, a 16-bit `+AREA_COLS` per tile instead of an `inc` of a row byte) accounts for roughly three of the
 lines that went. Anything else added to `last_irq` at this speed needs measuring, not guessing.
+
+**But the other two diagonals blow the budget, and did before the camera change too.** The alternating stick only ever
+drives down+right and up+left. Driving up+right and down+left instead (`$f6`/`$f9`, 256 frames each so the camera
+reaches the clamps) jams the `-DDEVELOP` overrun check on the committed engine of 2026-12-22, before any of the camera
+work; so do two of three orderings of all four diagonals. The camera reaching the edges only changed which frames get
+hit: on one ordering the old build's worst frame ended one line inside the limit and the new one's one line past it.
+Measure with all four diagonals from now on — the two-diagonal readings in the table above are optimistic, and there
+is no headroom at speed 2 until this is fixed.
 
 Beware a **spurious jam**: one sweep of this reported line 40 for a build whose real worst case is 12, and a rerun of
 the identical tree gave 10. Confirm any surprising reading with a repeat before acting on it — and note the readings can
@@ -710,21 +733,11 @@ Confirm any budget-adjacent result with the tracking compiled out.
 
 ### Measuring the visible window
 
-`RING_PHASE`'s whole value comes from the frame of the area that can never be shown, so those bounds are measured rather
-than derived from `SCREEN_ROWS` and the border constants.
-The result, in chars relative to the camera:
+The camera clamp is exact because the visible picture's size and position are measured: `VISIBLE_W` = 304 and
+`VISIBLE_H` = 165 pixels, with `CAMERA_*_INIT` placing it — see _The camera_. `tools/camcheck.py` is the measurement
+and says how to read it.
 
-| visible          | from            | to               |
-| ---------------- | --------------- | ---------------- |
-| rows             | camera + 2.125  | camera + 22.625  |
-| columns          | camera + 2.875  | camera + 40.75   |
-
-The AGSP band eats the first 25 raster lines of the display window and pushes the last rows of screen matrix past the
-bottom border, which is where the missing 4.4 rows go; 38 column mode accounts for the sides.
-With the clamp at 53 columns and 37 rows that makes **map rows 0-1 and 60-63, and columns 0-1 and 94-95, permanently
-invisible** — six rows and four columns of the area that nothing can ever show.
-
-The recipe, which works for any question of the form "what is actually on screen":
+For any other question of the form "what is actually on screen", where the art matters, the older recipe still works:
 
 1. Force a stick direction (`sed` the `lda CIA1_DATA_PORT_A` in `joystick.acme`) and run until the camera **parks at a
    clamp**. The position is then exact and frame timing stops mattering, which is what makes this reproducible where
@@ -732,18 +745,18 @@ The recipe, which works for any question of the form "what is actually on screen
 2. Render the whole area from `map.bin` plus the tileset, quantise both images to palette indices, and slide the render
    over the screenshot. The correct alignment scores **1.0** — anything less means the model of the data is wrong, not
    that the alignment is approximate.
-3. Read the visible extent off the per-row and per-column agreement profile.
+3. Read what you need off the per-row and per-column agreement profile.
 
-Three traps, each of which produced a wrong answer first:
+Two traps, each of which produced a wrong answer first:
 
 - **The black band matches any dark part of the render.** A row inside the band scores high wherever the map happens to
   be mostly `%00`, which reported the visible area as starting five rows above the camera. Require the render row to be
   less than ~60% black before believing a match.
 - **The art repeats, so a small patch matches in several places.** A 100x18 patch had five perfect matches, one of them
   nonsense that looked plausible. Use a patch of 50+ rows and check whether the best score is a tie.
-- **`CAMERA_X_INIT` is not pixel exact** — the true initial view sits 2 px off it. That is sub-char and well inside the
-  one-tile clamp margin, but it will make a cell-by-cell comparison against a render fail everywhere if the alignment is
-  assumed from the camera rather than measured.
+
+A purpose-built test area beats both: a solid colour per region makes the answer readable straight off the pixel runs,
+which is all `camcheck` does.
 
 ### What headless screenshots cannot tell you
 

@@ -123,9 +123,10 @@ SONG_DATA   = $2000; - $2fff,  4k
 ;---------------------------------12k
 
 ; One area of AREA_COLS x AREA_ROWS tile indices, row major with an AREA_COLS byte stride.
-; engine.acme asserts map.bin is exactly that size.
+; engine.acme asserts map.bin is exactly that size, and follows it with the guard band: its first rows again.
 TILE_MAP    = $3000; - $33ff,  1k
-;             $3400 - $8fff, 23k  free
+TILE_MAP_END = $3600;            the guard band ends below here: $3400 - $357f
+;             $3600 - $8fff, 22k  free
 ; The area's tileset: TILES tiles of TILE_CHARS chars, one plane per char (per char and pixel row for the pixels),
 ; so char c of tile t is at TILE_COLOR + c*TILES + t.
 ; Each base is a multiple of TILES, which puts every plane inside a single page.

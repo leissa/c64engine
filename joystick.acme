@@ -5,10 +5,10 @@
 ; init_screen calls SCROLL_L directly rather than going through here, so the
 ; startup fill is not clamped and does not have to be.
 !macro scroll_towards_max .scroll, .lo, .hi, .max {
-    lda .lo
-    cmp #<.max
+    lda .lo                 ; another step must not pass the bound, or an odd bound at
+    cmp #<(.max-SCROLL_SPEED+1) ; speed 2 would be overshot by a pixel -- one past the map
     lda .hi
-    sbc #>.max
+    sbc #>(.max-SCROLL_SPEED+1)
     bcs +                   ; camera is at the bound
     jsr .scroll
     lda .lo

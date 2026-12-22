@@ -12,7 +12,7 @@ and never reads a pointer byte; a cell with two has to spend %01 or %10 on the s
 flat fill is safe, a fill with any second colour in the same 4x8 cell is not.
 
   tools/ringcheck.py                          # map.bin plus the tileset in the current directory
-  tools/ringcheck.py --phase 544 -d assets    # ... from somewhere else
+  tools/ringcheck.py --phase 344 -d assets    # ... another phase, from somewhere else
 """
 import argparse
 import os
@@ -27,12 +27,6 @@ import c64gfx as gfx
 SCREEN_COLS, SCREEN_ROWS, RING = 40, 25, 1024
 MAP_COLS, MAP_ROWS = gfx.AREA_COLS * gfx.TILE_COLS, gfx.AREA_ROWS * gfx.TILE_ROWS
 
-# Where the visible picture sits relative to the camera, in chars.  Measured, not derived -- see "Measuring the
-# visible window" in CLAUDE.md.  The AGSP band eats the first 25 raster lines and 38 column mode clips the sides.
-WIN_ROW_FIRST, WIN_ROW_LAST = 2.125, 22.625
-WIN_COL_FIRST, WIN_COL_LAST = 2.875, 40.75
-CAM_C_MAX = MAP_COLS - SCREEN_COLS - gfx.TILE_COLS
-CAM_R_MAX = MAP_ROWS - SCREEN_ROWS - gfx.TILE_ROWS
 
 
 def spoiled_cells(phase):
@@ -42,9 +36,8 @@ def spoiled_cells(phase):
 
 
 def visible(mc, mr):
-    """Can this char cell ever be seen, at any camera position the clamp allows?"""
-    return ((mc + 1 > WIN_COL_FIRST and mc < CAM_C_MAX + WIN_COL_LAST)
-            and (mr + 1 > WIN_ROW_FIRST and mr < CAM_R_MAX + WIN_ROW_LAST))
+    """Can this char cell ever be seen?  Every cell of the map can: the camera clamp reaches each edge exactly."""
+    return 0 <= mc < MAP_COLS and 0 <= mr < MAP_ROWS
 
 
 def cell_codes(pixels, tile, char):
@@ -59,9 +52,13 @@ def cell_codes(pixels, tile, char):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("-d", "--dir", default=".", help="directory holding map.bin and the tileset")
-    p.add_argument("--phase", type=int, default=544, help="RING_PHASE from engine.acme")
-    p.add_argument("--all", action="store_true", help="also list the cells the camera can never show")
+    p.add_argument("--phase", type=int, default=None, help="default: RING_PHASE from engine.acme")
+    p.add_argument("--all", action="store_true", help="also list cells outside the map (there are none)")
     a = p.parse_args()
+    if a.phase is None:
+        import re
+        text = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "engine.acme")).read()
+        a.phase = int(re.search(r"^RING_PHASE\s*=\s*(\d+)", text, re.M).group(1))
 
     amap = np.fromfile(os.path.join(a.dir, "map.bin"), dtype=np.uint8).reshape(gfx.AREA_ROWS, gfx.AREA_COLS)
     pixels = np.fromfile(os.path.join(a.dir, "pixels.bin"),

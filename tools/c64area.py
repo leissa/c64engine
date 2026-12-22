@@ -43,7 +43,7 @@ SHEET_COLS = 8                      # mktiles' SHEET_COLS: a slot is row*8 + col
 SHEET_ROWS = TILES // SHEET_COLS
 FREE_COLORS = 3                     # a char cell's own colours besides the shared %00
 
-# The sprite-pointer cells and the never-visible frame, from the tool that already measures them.
+# The sprite-pointer cells and the visible part of the map, from the tool that already computes them.
 import ringcheck                    # noqa: E402  (needs the sys.path above)
 
 MAP_COLS, MAP_ROWS = ringcheck.MAP_COLS, ringcheck.MAP_ROWS

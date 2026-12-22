@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pick the screen-ring phase that hides the most sprite-pointer cells.
+"""Pick the screen-ring phase that puts the fewest sprite-pointer cells on the map.
 
 Screen memory is a 1024 byte ring -- tiles.acme masks a cursor's high byte with %11111011 --
 and SPRITE_PTR is SCREEN+$3f8, inside it.  So ring offsets 1016..1023 hold the eight sprite
@@ -17,10 +17,11 @@ consecutive chars within a row, in clusters of 2-3 adjacent rows, and the cluste
 every 26 rows -- 26*SCREEN_COLS = 1040 = 1024 + 16, which is also where the "a Y wrap shifts
 the AGSP origin by 16 chars" coupling in scroll.acme comes from.
 
-The camera clamp and the AGSP band leave a frame of the area that can never be seen, and
-parking runs there is worth more than any art trick because it holds for every map.  Both
-bounds below are measured, not derived: force a stick direction, park at a clamp, and match
-the screenshot against a render of the area (see "Measuring the visible window" in CLAUDE.md).
+The camera clamp lets the visible picture reach every edge of the area, so every cell of the
+map can be seen and none can be parked out of sight.  What is left to choose is how many cells
+land on the map at all: 32 to 64 depending on phase, because the area's 96 char columns do not
+tile the ring evenly and a run can fall off the end of a row.  The art decides the rest -- a
+cell whose tile uses only %00 and one colour there cannot be spoiled.
 
   tools/ringphase.py                # the ranking, art independent
   tools/ringphase.py --art          # ... and what the current area's art would hide on top
@@ -37,25 +38,13 @@ BAD = range(1016, 1024)                      # SPRITE_PTR = SCREEN+$3f8 .. +7
 
 MAP_W, MAP_H = AREA_COLS * TILE_COLS, AREA_ROWS * TILE_ROWS
 
-# Camera clamp, in chars: CAMERA_*_MAX / 8.
-CAM_C_MAX = AREA_COLS * TILE_COLS - SCREEN_COLS - TILE_COLS      # 53
-CAM_R_MAX = AREA_ROWS * TILE_ROWS - SCREEN_ROWS - TILE_ROWS      # 37
-
-# Where the visible picture sits relative to the camera, in chars.  Measured: the AGSP band
-# eats the first 25 raster lines of the display window and pushes the last rows of screen
-# matrix past the bottom border, and 38 column mode clips the sides.
-WIN_ROW_FIRST, WIN_ROW_LAST = 2.125, 22.625
-WIN_COL_FIRST, WIN_COL_LAST = 2.875, 40.75
-
 # What init_ptrs pairs ring offset 0 with today: the map char the cursors start on.
 PHASE_DEFAULT = -((27 * TILE_COLS + 2) + SCREEN_COLS * (2 * TILE_ROWS + 1)) % RING   # 741
 
 
 def visible(mc, mr):
-    """Can this char cell ever be seen, anywhere in the camera's range?"""
-    col = (mc + 1 > WIN_COL_FIRST) and (mc < CAM_C_MAX + WIN_COL_LAST)
-    row = (mr + 1 > WIN_ROW_FIRST) and (mr < CAM_R_MAX + WIN_ROW_LAST)
-    return col and row
+    """Can this char cell ever be seen?  Every cell of the map can: the camera reaches each edge."""
+    return 0 <= mc < MAP_W and 0 <= mr < MAP_H
 
 
 def bad_cells(phase):
@@ -176,7 +165,7 @@ def main():
         cs = sorted(per[mr])
         tag = "".join("X" if visible(mc, mr) else "-" for mc in cs)
         print(f"  map row {mr:2}, cols {cs[0]:2}-{cs[-1]:2}: {tag}")
-    print("  (X can be seen, - never: outside the camera's reach or behind the AGSP band)")
+    print("  (every cell of the map can be seen)")
 
 
 if __name__ == "__main__":

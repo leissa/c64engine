@@ -19,7 +19,7 @@ What it shows rather than enforces:
     cells of every 1024 take their %01/%10 colours from bytes the multiplexer rewrites every frame (RING_PHASE in
     engine.acme says which).  Each gets a faint outline; one whose tile spends %01 or %10 there -- i.e. uses two or
     more colours besides %00 in that cell -- will visibly blink in the engine, and is outlined in magenta instead.
-  - the frame of the area the camera can never show, dimmed.
+    The camera reaches every edge of the area, so every one of them can be seen.
 
 Map view:    left paints the tileset selection as a stamp, right picks the tile under the cursor, Ctrl+wheel zooms.
 Tileset:     drag selects a rectangle; Ctrl+drag moves it, renumbering every map that uses the tileset.
@@ -51,7 +51,6 @@ CHAR_W, CHAR_H = MC_PER_CHAR * 2, ROWS_PER_CHAR      # a char: 8 x 8
 POINTER_PEN = QColor(255, 255, 255, 80)              # a sprite-pointer cell whose tile is immune there
 BLINK_PEN = QColor(255, 64, 220, 230)                # ... and one that will blink in the engine
 BLINK_FILL = QColor(255, 64, 220, 45)
-FRAME_SHADE = (0, 0, 0, 120)                         # chars the camera can never show
 REFUSED = QColor(255, 40, 40, 230)
 
 
@@ -102,7 +101,6 @@ class Project:
             if a.tileset not in self.tilesets:
                 raise ca.FormatError(f"area {a.name} uses tileset {a.tileset!r}, which does not exist")
         self.spoiled = ca.spoiled_cells(self.phase)
-        self.visible = np.array([[ca.char_visible(mc, mr) for mc in range(MAP_COLS)] for mr in range(MAP_ROWS)])
 
     def areas_using(self, tileset):
         return [a for a in self.areas.values() if a.tileset == tileset]
@@ -498,9 +496,6 @@ class MapView(QWidget):
         self.hover = None
         self.before = None
         self.setMouseTracking(True)
-        shade = np.zeros((MAP_ROWS, MAP_COLS, 4), dtype=np.uint8)
-        shade[~win.project.visible] = FRAME_SHADE
-        self.frame = qimage(shade)
         self.resize_to_zoom()
 
     def resize_to_zoom(self):
@@ -541,12 +536,10 @@ class MapView(QWidget):
                 p.drawLine(c * TILE_W * z, 0, c * TILE_W * z, self.height())
             for r in range(AREA_ROWS + 1):
                 p.drawLine(0, r * TILE_H * z, self.width(), r * TILE_H * z)
-        if self.win.act_frame.isChecked():
-            p.drawImage(QRectF(self.rect()), self.frame)
         if self.win.act_pointers.isChecked():
-            for (mc, mr), (_, visible, blinks) in self.blink.items():
+            for (mc, mr), (_, _, blinks) in self.blink.items():
                 box = QRectF(mc * CHAR_W * z, mr * CHAR_H * z, CHAR_W * z, CHAR_H * z).adjusted(0.5, 0.5, -0.5, -0.5)
-                if visible and blinks:
+                if blinks:
                     p.fillRect(box, BLINK_FILL)
                     p.setPen(QPen(BLINK_PEN, 1))
                 else:
@@ -592,10 +585,8 @@ class MapView(QWidget):
         mc, mr = int(x // (CHAR_W * self.zoom)), int(y // (CHAR_H * self.zoom))
         slot = int(self.win.area.map[hit])
         text = f"tile ({hit[1]},{hit[0]})  char ({mc},{mr})  slot {slot} {self.win.tileset.names.get(slot, '')}"
-        if not self.win.project.visible[mr, mc]:
-            text += "  — never on screen"
         if (mc, mr) in self.blink:
-            sprite, visible, blinks = self.blink[(mc, mr)]
+            sprite, _, blinks = self.blink[(mc, mr)]
             text += (f"  — sprite {sprite}'s pointer byte: "
                      + ("this tile uses %01/%10 here, it will blink" if blinks
                         else "immune, only %00 and one colour here"))
@@ -712,7 +703,6 @@ class Window(QMainWindow):
 
         v = mb.addMenu("&View")
         self.act_pointers = act(v, "Sprite-&pointer cells", None, "P", True, True)
-        self.act_frame = act(v, "Dim the never-visible &frame", None, "F", True, True)
         self.act_grid = act(v, "Tile &grid", None, "G", True, False)
         self.act_codes = act(v, "Mark %01/%10 pixels in the tile &editor", None, "C", True, False)
         v.addSeparator()
