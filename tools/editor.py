@@ -22,11 +22,14 @@ What it shows rather than enforces:
     The camera reaches every edge of the area, so every one of them can be seen.
 
 Map view:    left paints the tileset selection as a stamp, right picks the tile under the cursor, Ctrl+wheel zooms.
+             View > Quadrant/octant guides (Q) cuts the area into halves and eighths, to find your way around it.
+             View > Fit (F) scales the area to the pane and follows its size; zooming by hand turns it off.
 Tileset:     drag selects a rectangle; Ctrl+drag moves it, renumbering every map that uses the tileset.
              Ctrl+C / Ctrl+V copy and paste the selection's pixels.  Right click for rename and clear.
 Tile editor: left paints the primary colour, right the secondary, Ctrl+click picks, Shift+click flood fills.
 """
 import copy
+import math
 import os
 import sys
 
@@ -52,6 +55,8 @@ POINTER_PEN = QColor(255, 255, 255, 80)              # a sprite-pointer cell who
 BLINK_PEN = QColor(255, 64, 220, 230)                # ... and one that will blink in the engine
 BLINK_FILL = QColor(255, 64, 220, 45)
 REFUSED = QColor(255, 40, 40, 230)
+QUADRANT_PEN = QColor(255, 255, 255, 170)            # the guides that cut the area into halves ...
+OCTANT_PEN = QColor(255, 255, 255, 90)               # ... and eighths
 
 
 def qimage(rgb):
@@ -499,12 +504,23 @@ class MapView(QWidget):
         self.resize_to_zoom()
 
     def resize_to_zoom(self):
-        self.setFixedSize(AREA_COLS * TILE_W * self.zoom, AREA_ROWS * TILE_H * self.zoom)
+        self.setFixedSize(round(AREA_COLS * TILE_W * self.zoom), round(AREA_ROWS * TILE_H * self.zoom))
 
     def set_zoom(self, z):
-        self.zoom = min(max(z, 1), 6)
+        self.zoom = min(max(z, 0.25), 6)
         self.resize_to_zoom()
         self.update()
+
+    def step_zoom(self, direction):
+        """Zoom by hand: to the next whole factor, which ends fitting."""
+        self.win.act_fit.setChecked(False)
+        z = math.floor(self.zoom + 1e-6) + 1 if direction > 0 else math.ceil(self.zoom - 1e-6) - 1
+        self.set_zoom(max(z, 1))
+
+    def fit(self, size):
+        """Scale the area to fill `size` (the pane's viewport), keeping pixels square."""
+        if size.width() > 0 and size.height() > 0:
+            self.set_zoom(min(size.width() / (AREA_COLS * TILE_W), size.height() / (AREA_ROWS * TILE_H)))
 
     def refresh(self):
         area, ts = self.win.area, self.win.tileset
@@ -533,9 +549,20 @@ class MapView(QWidget):
         if self.win.act_grid.isChecked():
             p.setPen(QPen(QColor(0, 0, 0, 50), 1))
             for c in range(AREA_COLS + 1):
-                p.drawLine(c * TILE_W * z, 0, c * TILE_W * z, self.height())
+                p.drawLine(QPointF(c * TILE_W * z, 0), QPointF(c * TILE_W * z, self.height()))
             for r in range(AREA_ROWS + 1):
-                p.drawLine(0, r * TILE_H * z, self.width(), r * TILE_H * z)
+                p.drawLine(QPointF(0, r * TILE_H * z), QPointF(self.width(), r * TILE_H * z))
+        if self.win.act_guides.isChecked():
+            # The area cut into eighths along each axis (every 4 tiles), the middle lines -- the quadrants -- stronger.
+            for k in range(1, 8):
+                if k == 4:
+                    p.setPen(QPen(QUADRANT_PEN, 2))
+                else:
+                    p.setPen(QPen(OCTANT_PEN, 1, Qt.DashLine))
+                x = k * AREA_COLS // 8 * TILE_W * z
+                y = k * AREA_ROWS // 8 * TILE_H * z
+                p.drawLine(QPointF(x, 0), QPointF(x, self.height()))
+                p.drawLine(QPointF(0, y), QPointF(self.width(), y))
         if self.win.act_pointers.isChecked():
             for (mc, mr), (_, _, blinks) in self.blink.items():
                 box = QRectF(mc * CHAR_W * z, mr * CHAR_H * z, CHAR_W * z, CHAR_H * z).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -604,10 +631,31 @@ class MapView(QWidget):
 
     def wheelEvent(self, e):
         if e.modifiers() & Qt.ControlModifier:
-            self.set_zoom(self.zoom + (1 if e.angleDelta().y() > 0 else -1))
+            self.step_zoom(1 if e.angleDelta().y() > 0 else -1)
             e.accept()
         else:
             e.ignore()
+
+
+class MapScroll(QScrollArea):
+    """The map's pane: refits the map whenever it is resized, while View > Fit is on."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+
+    def set_fit(self, on):
+        # Fitting never needs scroll bars, and letting them come and go would change the viewport it fits to.
+        policy = Qt.ScrollBarAlwaysOff if on else Qt.ScrollBarAsNeeded
+        self.setHorizontalScrollBarPolicy(policy)
+        self.setVerticalScrollBarPolicy(policy)
+        if on:
+            self.win.map.fit(self.viewport().size())
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.win.act_fit.isChecked():
+            self.win.map.fit(self.viewport().size())
 
 
 # -------------------------------------------------------------------------------------------------------------
@@ -630,10 +678,12 @@ class Window(QMainWindow):
         self.editor = TileEditor(self)
         self.map = MapView(self)
 
-        scroll = QScrollArea()
-        scroll.setWidget(self.map)
-        scroll.setAlignment(Qt.AlignCenter)
-        self.setCentralWidget(scroll)
+        self.scroll = MapScroll(self)
+        self.scroll.setWidget(self.map)
+        self.scroll.setAlignment(Qt.AlignCenter)
+        self.setCentralWidget(self.scroll)
+        self.act_fit.toggled.connect(self.scroll.set_fit)
+        self.scroll.set_fit(self.act_fit.isChecked())
 
         self.area_list = QListWidget()
         self.area_list.currentItemChanged.connect(self.area_selected)
@@ -704,10 +754,16 @@ class Window(QMainWindow):
         v = mb.addMenu("&View")
         self.act_pointers = act(v, "Sprite-&pointer cells", None, "P", True, True)
         self.act_grid = act(v, "Tile &grid", None, "G", True, False)
+        self.act_guides = act(v, "&Quadrant/octant guides", None, "Q", True, False)
         self.act_codes = act(v, "Mark %01/%10 pixels in the tile &editor", None, "C", True, False)
         v.addSeparator()
-        act(v, "Zoom &in", lambda: self.map.set_zoom(self.map.zoom + 1), QKeySequence.ZoomIn)
-        act(v, "Zoom &out", lambda: self.map.set_zoom(self.map.zoom - 1), QKeySequence.ZoomOut)
+        self.act_fit = QAction("&Fit area to pane", self)
+        self.act_fit.setShortcut(QKeySequence("F"))
+        self.act_fit.setCheckable(True)
+        self.act_fit.setChecked(True)
+        v.addAction(self.act_fit)
+        act(v, "Zoom &in", lambda: self.map.step_zoom(1), QKeySequence.ZoomIn)
+        act(v, "Zoom &out", lambda: self.map.step_zoom(-1), QKeySequence.ZoomOut)
 
     def undo_stack_action(self, undo):
         a = self.undo.createUndoAction(self, "&Undo") if undo else self.undo.createRedoAction(self, "&Redo")
