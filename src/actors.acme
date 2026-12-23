@@ -61,7 +61,8 @@ SCREEN_OFFSET_Y = (VISIBLE_TOP - 1 - CAMERA_Y_ODD) / SCROLL_SPEED               
 
 ; Which y - CAMERA_Y are on screen: from the first that leaves a line below the top edge to the last above the border.
 ; Negative: a sprite above SPRITE_FIRST_Y is clipped, see +clip_sprites.
-SEEN_TOP_Y = SPRITE_FIRST_Y - (SPRITE_HEIGHT-1)                                 ; 62, one line left
+; SPRITE_LIST_Y is always even, SPRITE_FIRST_Y is not: the first has two lines left.
+SEEN_TOP_Y = SPRITE_FIRST_Y - (SPRITE_HEIGHT-2)                                 ; 62
 SEEN_TOP  = SEEN_TOP_Y / 2 - SCREEN_OFFSET_Y                                    ; -9
 SEEN_ROWS = (VISIBLE_BOT - 1) / 2 - SCREEN_OFFSET_Y - SEEN_TOP + 1              ; 92
 !if SEEN_TOP_Y & 1 {
@@ -855,7 +856,7 @@ spawn_actor !zone {
     lda SEEN_Y, y
     cmp #SPRITE_FIRST_Y
     bcs +
-    sbc #SEEN_TOP_Y-2       ; one more, because the carry is clear
+    sbc #SPRITE_FIRST_Y-SPRITE_HEIGHT-1     ; one more, because the carry is clear
     sta SEEN_LINES, y
     lda #SPRITE_FIRST_Y
     sta SEEN_Y, y
@@ -1004,7 +1005,7 @@ list_phase = *+1
 CLIP_BUDGET = 24
 }
 CLIP_SETUP = 2
-!if CLIP_BUDGET < SPRITE_HEIGHT-2 + CLIP_SETUP {
+!if CLIP_BUDGET < SPRITE_HEIGHT-1 + CLIP_SETUP {
     !error "a CLIP_BUDGET of ", CLIP_BUDGET, " is not enough for one sprite, which would never be shown"
 }
 

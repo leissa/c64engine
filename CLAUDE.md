@@ -156,13 +156,14 @@ Stages, in order:
    the critical code must not cross a page, which is why `IRQ` is `!align 255, 0`.
 5. **Soft scroll**, then **sprite multiplexing** — see _Sprites_ below. The AGSP region is always 25 raster lines and
    **ends on line `AGSP_END` = 75** — measured, see _Measuring the AGSP band_ under _Testing_; it does not move with
-   `HARD_Y`. The soft scroll is released at `SPRITE_MULTIPLEX_START` = `FIRST_BADLINE+SCREEN_ROWS+8+1` = 82, a **full
+   `HARD_Y`. The soft scroll is released just before line `SPRITE_MULTIPLEX_START` = `FIRST_BADLINE+SCREEN_ROWS+8+1` = 82, a **full
    text row past the band**, and that row of apparent slack is load-bearing: the release writes YSCROLL, and a write
    landing inside the row still being fetched can assert the bad line condition a second time in that row, so it is
    re-fetched from a shifted `VC` and the map's first 0-7 lines come out corrupt. Tried releasing at 76 to win six lines
    of sprite travel; it shows as a ragged partial row under the panel. It is scroll-offset dependent, so **a full-screen
    screenshot at one scroll position does not clear a change here** — crop the strip under the panel and compare it
-   across several autopilot stops.
+   across several autopilot stops. From the VSP to the release the code is cycle exact, `+first_sprites` included; see
+   _Measuring the release_.
 6. **`last_irq`** — the "off-screen" budget: `+take_frame` (the camera step and the display list the main loop has
    ready), `COPY_TILES`, `PLAY_SONG` and the panel row.
 
@@ -320,7 +321,7 @@ at 54 that is **76** — but the multiplexer cannot start before `SPRITE_MULTIPL
 that line cannot move (stage 5 of the IRQ chain). Lines 76-81 are black: `$d011` stays in invalid mode until the release,
 so the map begins on line 82. `+first_sprites` uses them to set up the first four world sprites.
 Verified: moving the panel changes nothing below the band, pixel for pixel — the removed sprite steal on 76-81 does not
-reach the VSP or the soft-scroll release, which polls for a fixed line rather than counting cycles.
+reach the VSP or the soft-scroll release.
 
 The assertion `SPRITE_FLOOR > AGSP_END` is the one that guards correctness rather than screen area: a world sprite
 going DMA-active _inside_ the band would make the per-line steal vary and mistime the whole AGSP.
@@ -334,12 +335,13 @@ apart: y, x, the two colours and the frame, up to `SPRITES` (24) entries sorted 
 other is on screen, and `last_irq` swaps them, which is only a different start index.
 
 **The first four sprites of a list are set up in the black lines**, by `+first_sprites`, between the band and the soft-scroll
-release, so a list can start at `SPRITE_FIRST_Y` = 82, the release line. A line higher and their DMA would delay the release.
+release, so a list can start at `SPRITE_FIRST_Y` = 81, and a sprite's first line is the map's first, 82.
+Every path through it has to take the same number of cycles, because the release after it counts on that.
 It has to wait for line 76 before it touches anything but the y registers: started earlier, the panel's last line jumps to
 the new sprite's x. It has no time to look at the list's length, so the main loop fills a short list up with entries at
 `PANEL_Y`, a line that is over.
 
-**Sprites are clipped at the top by the main loop**, `+clip_sprites`: one that belongs above line 82 starts there with a frame
+**Sprites are clipped at the top by the main loop**, `+clip_sprites`: one that belongs above `SPRITE_FIRST_Y` starts there with a frame
 of its own, its remaining lines moved up to the top. There are 4 pairs of such frames per list at `CLIP_FRAMES`, each
 remembering what it holds, so a picture that stands still costs nothing. A line takes about 75 cycles, and four sprites at
 once do not fit the frame: `CLIP_BUDGET` = 24 lines is what one frame may spend, a sprite that gets none is left out of it,
@@ -889,14 +891,14 @@ permutation invariant were all checked.
 ### Measuring the AGSP band
 
 `AGSP_MARK` (`lib/mem.acme`) plus `-DAGSP_LIMIT=n` bisects the raster line the AGSP region ends on. The stash sits in
-the slack between the VSP and the soft-scroll wait — free, because that wait polls for a fixed line — and `last_irq`
+the slack between the VSP and the soft-scroll release, whose wait is 7 cycles shorter for it, and `last_irq`
 jams once the stashed line reaches the limit.
 
 ```bash
 acme -DSYSTEM=64 -DDEVELOP=1 -DAGSP_LIMIT=76 -f cbm -o ap.prg src/engine.acme
 ```
 
-The answer is **75**, constant over a long vertical-scrolling run, as "always 25 raster lines" requires. It is now a
+The lowest limit that passes is **75**, constant over a long vertical-scrolling run, as "always 25 raster lines" requires. It is now a
 literal dependency rather than a documented one — `SPRITES_TOP_Y` is `AGSP_END - SPRITE_HEIGHT`, so the panel row, and
 with it `PANEL_Y` and `SPRITE_FLOOR`, moves if this number does. Re-measure with the recipe above if the band's line
 count ever changes.
@@ -920,8 +922,17 @@ x, which only a picture gives away: compare exit screenshots with a render of th
 rows of four sprites as close as the scheduler lets them. That is how `SPRITE_SETUP_LINES` = 2 was checked.
 `SPRITE_ENTRY_LINES` = 1 came from one frame in a few thousand, a sprite one line late, that no drop limit reports.
 
-`-DFIRST_SPRITES_LIMIT=n` does it for the line `+first_sprites` is done on, which has to be below 82, the line the wait
-after it polls for. With `-DSTICK_DIAGONALS` the lowest limit that passes is 81, so it is done on line 80 at the latest.
+### Measuring the release
+
+The `$d011` write that makes the picture appear has to come after line 81 has reached the right border and before line 82
+leaves the left one, and the DMA of sprites at `SPRITE_FIRST_Y` lies in between. It is not polled for but counted:
+`RELEASE_WAIT` cycles after `+first_sprites`, and `RELEASE_WAIT_3` more with a YSCROLL of 3, whose bad line is on line 75
+and so not among the lines counted. `SOFT_Y` only takes even values, so YSCROLL is 1, 7, 5 or 3.
+
+`-DRELEASE_SHIFT=n` moves the write by n cycles. A pixel of map on line 81 of an exit screenshot is too early, black at the
+left of line 82 too late, 8 pixels a cycle. With 0 to 4 sprites forced to y 81, at four consecutive frames of a vertical
+scroll, everything from -4 to +3 is clean, under `x64sc` and `x64` alike. After a change to anything from the VSP on, check
+that 0 is still in the middle. The extremes are 4 sprites, for too late, and none.
 
 ### Measuring the main loop
 
@@ -932,7 +943,7 @@ not ready in time, so the highest n that does not jam is the time left in the wo
 acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o ap.prg src/engine.acme
 ```
 
-With 20 slots (`ACTORS`) and the 89 placed test actors that is 16, about 1000 cycles, with a `CLIP_BUDGET` of 24;
+With 20 slots (`ACTORS`) and the 89 placed test actors that is 14 or 15, about 950 cycles, with a `CLIP_BUDGET` of 24;
 28 leaves between 8 and 11. Before sprites were clipped it was 36. The slot count decides it as well: before there
 were routines to call, 24 slots left 11, 20 left 37, 16 between 45 and 50, and 12 more than 60.
 Before any of it the worst frame left the main loop about 6000 cycles, with the sort and the scheduling still in

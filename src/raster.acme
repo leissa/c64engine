@@ -249,10 +249,8 @@ SOFT_Y = *+1
 ; use wait time to setup sprites
 ;-------------------------------------------------------------------------------
 
-; Which raster line did the AGSP region actually end on?  This is pure slack --
-; the wait below polls for a fixed line -- so the stash is free here (y, a is taken), and
-; last_irq does the comparing where timing is free too.  See "Measuring the AGSP
-; band" in CLAUDE.md.
+; Which raster line did the AGSP region actually end on?  last_irq does the comparing, where timing is free.  The 7 cycles
+; this takes come off the wait before the release.  See "Measuring the AGSP band" in CLAUDE.md.
 !ifdef AGSP_LIMIT {
     ldy VIC_RASTER
     sty AGSP_MARK
@@ -261,24 +259,42 @@ SOFT_Y = *+1
 !if SPRITES != 0 {
     +first_sprites
 }
-; ... and which line is it now?  The wait below polls for a single line, so this must not reach it.
-!ifdef FIRST_SPRITES_LIMIT {
-    ldy VIC_RASTER
-    sty AGSP_MARK
-}
-
 ;-------------------------------------------------------------------------------
 ; issue soft scroll
+;
+;   The write has to come after the last line in black, SPRITE_MULTIPLEX_START-1, has reached the right border, and before
+;   the next one leaves the left one.  Sprites at SPRITE_FIRST_Y take the bus in between, from the end of the one line into
+;   the other.  So the write is due at the end of the line: without sprites it lands in the border, and with them it is
+;   what the CPU does first when it gets the bus back, still in time.
+;   Everything since the VSP takes the same number of cycles in every frame, so this only has to wait for a fixed time.
+;   The bad line somewhere in the black lines is no exception, as it always takes 43 cycles.  Only with a YSCROLL of 3 is
+;   it on line 75, before +first_sprites waits for line 76, and takes nothing from the time after that.
+;   Measured, see "Measuring the release" in CLAUDE.md.
 ;-------------------------------------------------------------------------------
 
+!if SPRITES != 0 {
+    pla                                     ;  4
+    tax                                     ;  2
+    and #%00000111                          ;  2
+    cmp #3                                  ;  2
+    bne +                                   ;2/3
+    +wait RELEASE_WAIT_3 + 1
++
+.release_wait
+    +wait_loop RELEASE_WAIT
+    stx VIC_CTRL_Y                          ;  4
+    !if (>.release_wait) != (>*) {
+        !error "the wait before the release crosses a page, which takes more cycles"
+    }
+} else {
     ; wait till end of AGSP region
     pla
     ldy #SPRITE_MULTIPLEX_START
 -
     cpy VIC_RASTER
     bne -
-
     sta VIC_CTRL_Y
+}
 
 ;-------------------------------------------------------------------------------
 ; sprite multiplexing
@@ -290,6 +306,12 @@ SOFT_Y = *+1
 ;-------------------------------------------------------------------------------
 ; we are finishing the last irq this frame
 ;-------------------------------------------------------------------------------
+
+; what +first_sprites writes to VIC_SPRITE_X_MSB, by a bit per slot: both sprites of a slot get it
+sprite_msbs
+    !for .i, 0, 15 {
+        !by (.i & 1)*3 | ((.i>>1) & 1)*12 | ((.i>>2) & 1)*48 | ((.i>>3) & 1)*192
+    }
 
 last_irq
     +save_regs restore_registers
@@ -347,14 +369,6 @@ last_irq
 !ifdef AGSP_LIMIT {
     lda AGSP_MARK
     cmp #AGSP_LIMIT
-    bcc +
-    jam
-+
-}
-
-!ifdef FIRST_SPRITES_LIMIT {
-    lda AGSP_MARK
-    cmp #FIRST_SPRITES_LIMIT
     bcc +
     jam
 +

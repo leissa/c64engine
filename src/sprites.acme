@@ -7,8 +7,8 @@
 ; thinned to what fits.  The main loop writes the other one meanwhile, see actors.acme, and last_irq swaps them.
 ; The lists are SPRITE_LISTS_FLIP bytes apart, so which one is shown is just where the index starts.
 
-; The soft scroll is released on this line, and with it the picture appears: the lines between the band's end (AGSP_END =
-; 75) and here are still in invalid mode, so they are black.
+; The picture's first line.  The soft scroll is released just before it, and that is what makes the picture appear: the
+; lines between the band's end (AGSP_END = 75) and here are still in invalid mode, so they are black.
 ;
 ; **The release must stay a whole text row past the band.**  Releasing at 76 would win six lines of map -- and it does not
 ; work: a write landing inside the row that is still being fetched can assert the bad line condition a second time in
@@ -21,12 +21,21 @@
 ; across several autopilot stops.
 SPRITE_MULTIPLEX_START = FIRST_BADLINE+SCREEN_ROWS+8+1
 
-; The first y a list may hold, i.e. a sprite's first line is the picture's second one.
-; +first_sprites has the first SPRITE_SLOTS sprites of the list set up before the release, in the black lines, which is
-; what lets them start this high.  A line higher and their DMA would begin before the release, whose write would then
-; come too late for its line.
-; What sticks out above this line is clipped off by the main loop, see +clip_sprites in actors.acme.
-SPRITE_FIRST_Y = SPRITE_MULTIPLEX_START
+; Cycles from the end of +first_sprites to the release, see raster.acme, and how many more with a YSCROLL of 3.
+; Three more or less still work, which -DRELEASE_SHIFT=n is there to check.
+!ifndef RELEASE_SHIFT { RELEASE_SHIFT = 0 }
+!ifdef AGSP_LIMIT {
+RELEASE_WAIT   = 93 - 7 + RELEASE_SHIFT
+} else {
+RELEASE_WAIT   = 93 + RELEASE_SHIFT
+}
+RELEASE_WAIT_3 = 28
+
+; The first y a list may hold: a sprite's first line is the picture's first.
+; +first_sprites has the first SPRITE_SLOTS sprites of the list set up in the black lines, which is what lets them start
+; this high.
+; What sticks out above is clipped off by the main loop, see +clip_sprites in actors.acme.
+SPRITE_FIRST_Y = SPRITE_MULTIPLEX_START - 1
 
 !if SPRITES != 0 {
   !if SPRITE_FIRST_Y < SPRITES_TOP_Y + SPRITE_HEIGHT {
@@ -129,7 +138,8 @@ PANEL_FRAME = * + 1
 ; pair the multiplexer below would give it.
 ; There is no time to look at SPRITE_LIST_END: the main loop fills a list that is too short up with sprites at PANEL_Y, a
 ; line that is over for this frame.
-; Runs between the band and the soft scroll release and must be done by then, see "Measuring sprite placement" in CLAUDE.md.
+; Runs between the band and the soft scroll release, and the release counts on it: every path through here has to take the
+; same number of cycles.  After a change that takes more or fewer, RELEASE_WAIT has to make up for it.
 !macro first_sprites {
     ldx SPRITE_LIST
     ; The panel row's last line is the band's last, and it may still be on its way.  The y registers do not matter to it
@@ -139,11 +149,13 @@ PANEL_FRAME = * + 1
         sta VIC_SPRITE_0_Y + (SPRITE_SLOTS-1-.i)*4
         sta VIC_SPRITE_0_Y + (SPRITE_SLOTS-1-.i)*4 + 2
     }
-    ldy #0                  ; collects the x msbs
     lda #AGSP_END
 -
     cmp VIC_RASTER
     bcs -
+    !if (>*) != (>(*-5)) {
+        !error "the wait for the panel's end crosses a page, which takes more cycles"
+    }
     ; odd hardware sprites go multicolour again so each pair renders as a
     ; multicolour under a hires overlay.
     lda #%10101010
@@ -156,11 +168,7 @@ PANEL_FRAME = * + 1
             asl
             sta VIC_SPRITE_0_X + r*4
             sta VIC_SPRITE_0_X + r*4 + 2
-            bcc +
-            tya
-            ora # %00000011 << 2*r
-            tay
-+
+            rol SPRITE_COUNTER      ; collects the x msbs; the multiplexer does not need it yet
             lda SPRITE_LIST_COLOR_A+entry, x
             sta VIC_SPRITE_0_COLOR + r*2 + 1
             lda SPRITE_LIST_COLOR_B+entry, x
@@ -171,7 +179,11 @@ PANEL_FRAME = * + 1
             sta SPRITE_PTR + r*2
         }
     }
-    sty VIC_SPRITE_X_MSB
+    lda SPRITE_COUNTER
+    and #%00001111          ; bit r is slot r's
+    tay
+    lda sprite_msbs, y
+    sta VIC_SPRITE_X_MSB
 }
 
 !macro multiplex_sprites {
