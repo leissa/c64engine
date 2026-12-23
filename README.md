@@ -10,6 +10,10 @@ Dependencies:
 
 - [acme](https://sourceforge.net/projects/acme-crossass/)
 - python3 and wget
+- [VICE](https://vice-emu.sourceforge.io/) for `make run` (`x64`) and `make regress` (`x64sc`)
+
+The tools in `tools/` that edit and convert tile data also want numpy and Pillow, and `tools/editor.py` PySide6;
+the build itself does not.
 
 The following is fetched automatically by the `Makefile`:
 
@@ -52,7 +56,8 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
 
   The AGSP band costs a fixed **25 raster lines** of screen space at the top of the frame, and the hand-timed part of
   the frame runs from raster line 45 to the soft-scroll release at line 82.
-  Everything else — joystick, tile copying, music, sprite bookkeeping — runs in the off-screen budget below line 47.
+  Everything else — joystick, tile copying, music, sprite bookkeeping — runs in the off-screen budget, from line 242
+  through the vertical blank to line 44 of the next frame.
 
 - Sprite multiplexer
 
@@ -81,16 +86,18 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
   because a whole column or row does not fit in one frame's raster budget.
   - `map.bin`: one byte per map position, each a tile index into the three files below.
 
-    The map is a single **area** of `AREA_COLS` x `AREA_ROWS` = 32 x 32 tiles — about 2.4 by 2.6 screens — and that is
-    the whole world: `map.bin` is exactly 1024 bytes, row major with a 32 byte stride, and a tile index lives at
-    `TILE_MAP + row*AREA_COLS + col`.
-    The camera is clamped to it, so the scroll stops at the edges.
+    The map is a single **area** of `AREA_COLS` x `AREA_ROWS` = 32 x 32 tiles — 768 x 512 pixels, about 2.4 by 2.6
+    screens — and that is the whole world: `map.bin` is exactly 1024 bytes, row major with a 32 byte stride, and a tile
+    index lives at `TILE_MAP + row*AREA_COLS + col`.
+    The camera is clamped to it, so the scroll stops at the edges, and every pixel of the area can be shown.
 
   These four files *are* the area, checked in as built.
   They are exported from the `demo` area in `assets/areas/` and the `forest` tileset in `assets/tilesets/`, which
   `tools/editor.py` edits; `tools/sheet2tiles.py` and `tools/mktiles.py` get a tile sheet or `.tiles` source into it.
-  The tileset is per area rather than global, which is why its indices are dense: the demo tileset fills 112 of the
-  `TILES` = 128 slots, and a tileset per area costs nothing on a 1 MiB cartridge.
+  Edit the area rather than the `.bin` files, which the next export overwrites: export with the editor's Ctrl+E or
+  `tools/c64area.py export demo`, and `tools/c64area.py check` validates every tileset and area.
+  The tileset is per area rather than global, which is why its indices are dense: the `forest` tileset fills 112 of the
+  `TILES` = 128 slots, of which the demo map uses 74, and a tileset per area costs nothing on a 1 MiB cartridge.
   Areas that share a look can share one.
 
   The other three files are indexed **by char position first and by tile second**, not tile by tile.

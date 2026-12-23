@@ -30,7 +30,9 @@ VERTICAL_BORDER_BOT = VIC_VERTICAL_BORDER_BOT_24
 }
 
 LINE_0       = FIRST_BADLINE-3
-SCROLL_SPEED = 2 ; supported are 1 or 2
+; Pixels per frame of camera travel, on both axes.  Fixed rather than tunable: the copy scheduling is built for two
+; pixels a step, i.e. four soft scroll steps per char.
+SCROLL_SPEED = 2
 TILE_COLS    = 3 ; must divide SCROLL_COLS-1 = 39 exactly (-> 13); asserted in scroll.acme
 TILE_ROWS    = 2 ; must divide SCROLL_ROWS-1 = 22 exactly (-> 11); asserted in scroll.acme
 SCREEN_COLS  = 40 ; horizontal screen chars in memory. the screen is in 38x24 mode
@@ -95,7 +97,7 @@ HARD_X_INIT = SCREEN_COLS*HARD_Y_INIT - RING_INIT
 ; The visible picture is smaller than the screen matrix -- the AGSP band covers its top, 38 column mode its sides, and
 ; the last rows fall past the bottom border -- so the copies fill screen cells around it that are never displayed.
 ; At the clamps those cells read past the map's edge, which TILE_MAP_GUARD makes harmless.
-; VISIBLE_W/H are measured, not derived: see "Camera bounds" in CLAUDE.md.
+; VISIBLE_W/H are measured, not derived: see "The camera" in CLAUDE.md.
 VISIBLE_W    = 304
 VISIBLE_H    = 165
 CAMERA_X_MAX = AREA_COLS*TILE_COLS*8 - VISIBLE_W
@@ -173,7 +175,7 @@ SPRITE_FLOOR  = SPRITES_TOP_Y + SPRITE_HEIGHT + 1 ; first line a world sprite ca
 DISPLAY_BOT      = VERTICAL_BORDER_BOT - 1 ; last line before the bottom border
 LAST_IRQ_LINE    = 242 ; last_irq takes the hardware back here for the panel row
 SPRITES_MAX_Y    = 229 ; multiplexer gives up past this line
-; The tileset is per area, so this is the area's capacity and not how many tiles are drawn: the demo area uses 95 of it.
+; The tileset is per area, so this is the area's capacity and not how many tiles are drawn: the demo area uses 74 of it.
 ; It is also the stride of every plane in colors/screen/pixels.bin, which is why 128 rather than a number that merely fits:
 ; a tile index reaches TILES-1, so aligning each plane to TILES keeps it inside one page and the copy_tile_char loads
 ; never pay the abs,x page-crossing cycle.
@@ -187,7 +189,7 @@ TILES            = 128
 ;     grass, so the immunity goes unused; the field colour makes it the normal case.
 ;   - two terrains can meet inside one cell.  Grass costing two colours and dirt two is four, and no transition
 ;     between them is drawable at all; with the field colour free, it is three.
-; See assets/tiles/forest.tiles, which is authored against this.
+; See assets/tilesets/forest.tileset, which is drawn against this; export checks the two agree.
 AREA_BACKGROUND  = GREEN
 
 ; copy_tile_char reads one byte per plane with abs,x and x is the tile index, so a plane that straddles a page boundary
@@ -211,8 +213,6 @@ AREA_BACKGROUND  = GREEN
 !if TILE_PLANE_CROSSINGS != 0 {
     !error TILE_PLANE_CROSSINGS, " of the ", TILE_COLS*TILE_ROWS*10, " tileset planes cross a page boundary; TILES (", TILES, ") must be a power of two and TILE_COLOR/TILE_SCREEN/TILE_PIXELS multiples of it"
 }
-; must split SCROLL_ROWS/SCROLL_COLS exactly and fit in the 4/SCROLL_SPEED frames
-; a soft scroll leaves before the hard step; both asserted in tiles.acme
 ; The multiplexer degrades in powers of two: SPRITE_ZONES_MAX sprites per slot when
 ; nothing clusters, then half of them on alternate frames, then a quarter on
 ; every fourth frame.  See "sprite scheduling" in raster.acme.
@@ -263,12 +263,10 @@ SPRITE_ZONES_MAX = SPRITES / SPRITE_SLOTS
     }
 }
 
-COPY_ROW_FRAMES = 2 ; use 2 frames to copy all rows, vertically
-!if SCROLL_SPEED = 2 {
-    COPY_COL_FRAMES = 2 ; use 2 frames to copy all cols, horizontally
-} else {
-    COPY_COL_FRAMES = 4 ; use 4 frames to copy all cols, horizontally
-}
+; Frames a copy is split over.  They must split SCROLL_ROWS/SCROLL_COLS exactly and fit in the 4/SCROLL_SPEED frames a
+; soft scroll leaves before the hard step; both asserted in tiles.acme.
+COPY_ROW_FRAMES = 2
+COPY_COL_FRAMES = 2
 
 *=SPRITE_DATA
 
@@ -488,7 +486,7 @@ panel_frame_init
     ; init_screen is what establishes where the camera ends up: it scrolls left by
     ; a full screen while filling it, so the window lands CAMERA_*_INIT into the area.
     ; Measured by walking to each bound and checking the area's edge is reached
-    ; exactly -- see "Camera bounds" in CLAUDE.md.
+    ; exactly -- see tools/camcheck.py and "The camera" in CLAUDE.md.
     +set16 CAMERA_X_INIT, CAMERA_X_LO
     +set16 CAMERA_Y_INIT, CAMERA_Y_LO
 
@@ -524,6 +522,9 @@ panel_frame_init
 !source "joystick.acme"
 !source "raster.acme"
 !source "tiles.acme"
+!ifdef HIDDEN_PROBE {
+!source "probe.acme"
+}
 
 init_screen !zone {
     lda #(8*SCREEN_COLS/SCROLL_SPEED % 256)
@@ -598,6 +599,14 @@ TILE_MAP_GUARD_ROWS = (SCROLL_ROWS-1)/TILE_ROWS + 1
 !bin "pixels.bin"
 !if * - TILE_PIXELS != TILE_COLS*TILE_ROWS*8*TILES {
     !error "pixels.bin is ", *-TILE_PIXELS, " bytes but TILE_COLS*TILE_ROWS*8*TILES is ", TILE_COLS*TILE_ROWS*8*TILES, "; the file and TILES disagree"
+}
+
+!ifdef AUTOPILOT {
+*=AUTOPILOT_TBL
++autopilot_table
+!if AUTOPILOT_TBL & $ff {
+    !error "AUTOPILOT_TBL (", AUTOPILOT_TBL, ") must be page aligned"
+}
 }
 
 *=SPRITE_FRAMES

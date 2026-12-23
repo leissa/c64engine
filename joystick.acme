@@ -52,6 +52,9 @@ AUTOPILOT_IDX = *+1
     ; changing which sprites are shown and the screenshot stops being repeatable
     lda #1
     sta AUTOPILOT_FROZEN
+!ifdef HIDDEN_PROBE {
+    jmp hidden_probe
+}
     rts
 .autopilot_go
     inc AUTOPILOT_IDX
@@ -143,7 +146,9 @@ CURRENT_SPRITE
 ;   is still in flight.
 ;
 ;   Page aligned so lda AUTOPILOT_TBL,x never crosses a page and cannot perturb the
-;   raster budget depending on where it lands.
+;   raster budget depending on where it lands.  It is test data, so it does not sit in
+;   the code segment, where its 256 bytes plus the alignment would eat the headroom
+;   against SONG_DATA: engine.acme places it at AUTOPILOT_TBL, see lib/mem.acme.
 ;-------------------------------------------------------------------------------
 
 ; joystick bits, active low: 0=up 1=down 2=left 3=right 4=fire
@@ -155,8 +160,7 @@ AUTOPILOT_R    = %11110111
 AUTOPILOT_DR   = %11110101
 AUTOPILOT_UL   = %11111010
 
-!align 255, 0
-AUTOPILOT_TBL
+!macro autopilot_table {
     ; 000-031 pure right
     !for .i, 0, 31 { !by AUTOPILOT_R }
     ; 032-063 pure down
@@ -173,6 +177,7 @@ AUTOPILOT_TBL
     !for .i, 0,  7 { !by AUTOPILOT_DR, AUTOPILOT_DR, AUTOPILOT_UL, AUTOPILOT_UL }
     ; 224-255 idle
     !for .i, 0, 31 { !by AUTOPILOT_NONE }
+}
 
 !if AUTOPILOT_FRAMES > 256 {
     !error "AUTOPILOT_FRAMES (", AUTOPILOT_FRAMES, ") exceeds the ", 256, " entry AUTOPILOT_TBL"

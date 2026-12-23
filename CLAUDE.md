@@ -156,7 +156,7 @@ on every second pixel of camera travel.
 **Recycling a sprite must reposition it in `SPRITE_ORDER` by hand.** Shifting every sprite by the same amount leaves the
 sorted order intact, but a sprite that wraps travels from one end of the Y range to the other and has to travel the
 whole length of `SPRITE_ORDER` with it. Left to the insertion sort in `last_irq` that is its O(n²) case, and it cost
-**~26 of the 47 raster lines** of off-screen budget for a single wrap — measured, not estimated. So the wrap moves the
+**~26 raster lines** of off-screen budget for a single wrap — measured, not estimated. So the wrap moves the
 entry in `SPRITE_ORDER` directly and the sort then finds nothing to do. `SPRITE_WRAP_MARGIN` exists because the order
 read there is the one sorted at the end of the _previous_ frame, so a wrap can be noticed a frame or two late.
 
@@ -166,8 +166,8 @@ the theory that the four slots fill in sequence and the last one needs room; tha
 constraint (see the sprite-placement measurement under _Testing_), and it is now `3 * SCROLL_SPEED`. What stops it going
 lower is the off-screen budget, not placement: at 2 the frozen autopilot frames at stops 60 and 90 sit right on the
 limit — they jam with the `SPRITE_DROPPED` tracking compiled in and pass without it. One raster line is not worth being
-unable to instrument the frame, so 3 it is. So `SPRITE_WRAP_TOP` is `SPRITE_MULTIPLEX_START + 3*SCROLL_SPEED` — 85 at
-speed 1, 88 at speed 2. It is a pop,
+unable to instrument the frame, so 3 it is. So `SPRITE_WRAP_TOP` is `SPRITE_MULTIPLEX_START + 3*SCROLL_SPEED` = 88.
+It is a pop,
 not a slide, and it stays one: the sprite is 21 rows tall, so its body covers the top of the map whatever its top row is
 doing. Hiding it needs the mask below, and lowering it further needs `SPRITE_MULTIPLEX_START` to move, which it cannot —
 see stage 5 of the IRQ chain.
@@ -398,9 +398,41 @@ teaching the band loop to tolerate a varying number of active sprites.
 Copying a whole column or row of tiles doesn't fit in one frame's raster budget, so it's split across
 `COPY_COL_FRAMES`/`COPY_ROW_FRAMES` frames. `COPY_TILES` (called once per frame from `last_irq`) dispatches on the
 `COL_COPY`/`ROW_COPY` counters into `copy_col_tiles1/2` and `copy_row_tiles1/2`, which set `ITERATIONS` and fall into
-one shared `copy_*_tiles` body. The `copy_tile_charN` routines are macro-generated, one per position within a tile
-(`TILE_COLS`×`TILE_ROWS` = 3×2); because they all come from the same macro they are equal-sized, and
-`+jsr_copy_tile_char` addresses one arithmetically instead of running a char index down a `cmp`/`bne` chain.
+one shared `copy_*_tiles` body.
+The char copy itself, `+copy_tile_char`, is **inlined into every slot** rather than called: the slot knows its char
+at assembly time, so a `jsr`/`rts` would be 12 cycles a char for nothing.
+
+**Even and odd slots copy in opposite orders**, the same trick as in the sprite multiplexer: each leaves the registers
+and the memory configuration exactly as the next one wants them.
+The bitmap needs `$01` at `ALL_RAM` (half of it is under I/O) and colour RAM needs I/O, so an `.up` slot writes colour
+and screen, switches to `ALL_RAM` and writes rows 0..7 with `iny`; a `.down` slot writes rows 7..0 with `dey`,
+switches back to I/O and writes screen and colour at `y = 0`.
+That is one `$01` switch and no `ldy` per char instead of two switches and an `ldy`.
+A period of 2 (the column copy) alternates on its own; a period of 3 (the row copy) ends a tile on an `.up` slot, so
+`.slots_end` hands slot 0 back I/O and `y = 0` once per tile, and the entry dispatch and `.finish` set the mode for the
+slot they enter and leave.
+**Along a column copy the pixel stores are self-modified `sta abs,y`.** The chars are consecutive in the bitmap, so
+each row store is `sta BITMAP+row,y` with the operand's high byte patched to the current bitmap page and `y` the
+char's offset in it: 5 cycles a store, and no `iny`/`dey` at all, against 6 plus the step for `sta (zp),y`. `y` goes
++8 a char; when it wraps, the variant's `.page_cross` moves to the next page (wrapping the 8k ring at `$e000`) and
+`.patch_page` rewrites the 24 store operands of that variant. The screen and colour pointers carry a bias of `-y`
+so they keep `sta (zp),y`, which makes their per-char step -7; the screen ring wraps at exactly the char the bitmap
+ring does, so `.page_cross` handles both. The prologue and epilogue of `copy_tile_chars` convert to and from the plain
+pointer format, so nothing outside the copy sees any of it, and a variant skips the patch when it still holds the
+page from the last frame. The patch addresses come from `PIXEL_STORE_UP_BASE`/`_DOWN_BASE`, and every store asserts
+it sits where they say, so a layout change cannot silently patch the wrong bytes.
+The row copy keeps `sta (zp),y`: each of its chars is 320 bytes on, a new page every time.
+
+**The slots run without a `clc` or `sec`.** Along a row copy every path through `iterate_dst_ptrs` leaves the carry
+clear, because each high byte it adds to stays far below `$ff`. Along a column copy the carry is *set* between slots:
+`tya; adc #7` is +8 with it set and leaves it clear unless `y` wrapped, and the following `sbc #6` is -7 with it
+clear and leaves it set unless it borrowed. Only the entry dispatch, the row copy's map step and the rare paths
+(`.page_cross`, the borrow) set it explicitly. Adding an instruction that touches the carry inside a slot breaks the
+pointer arithmetic silently.
+
+Two things were checked and do not help here: the illegal opcodes (the hot path is plain loads, stores and adds, and
+nothing like `lax`/`sax`/`sbx` shortens any of it), and patching per-frame arguments into the code instead of passing
+them in zero page (`ITERATIONS`, the phase, the variant are per frame or per tile, a few cycles in all).
 
 The per-frame loop is **unrolled by the tile cycle and specialised on the fixed coordinate**: along a column copy the
 tile row is fixed and the sub-column cycles, along a row copy the reverse. That makes the sub-char a compile-time
@@ -413,10 +445,11 @@ equal-sized so they can be reached by `base + n*SIZE` — all three are asserted
 **`TILES` = 128 is a timing constant, not just a capacity.**
 `copy_tile_char` reads ten planes with `abs,x` indexed by the tile, and `abs,x` costs an extra cycle when `base_lo + X` crosses a page — so with the old `TILES` = 185 the planes sat at arbitrary offsets and most of those reads paid it.
 Every plane base being a multiple of a power-of-two `TILES` ≤ 128 makes the crossing impossible instead of merely unlikely.
-Measured, sustained diagonal, `SCROLL_SPEED` 2: the frame ended on raster line **46 before and 44 after**, i.e. two of the three lines of headroom that now exist.
+Measured, sustained diagonal, `SCROLL_SPEED` 2: the frame ended on raster line **46 before and 44 after**, i.e. it is what brought that workload back under the limit of 44.
 `engine.acme` asserts the alignment per plane, because getting it wrong costs cycles silently in code whose `; N` comments still look right.
 
-Keep an eye on the code segment. It runs `$0885-$1bf5` against `SONG_DATA` at `$2000` — about 1k of headroom — and
+Keep an eye on the code segment. It runs `$0885-$1e68` against `SONG_DATA` at `$2000` — about 400 bytes of headroom, after
+inlining the char copy cost ~360 and the page patching ~200, and `-DDEVELOP -DDEBUG` takes another ~100 — and
 unrolling here eats that margin fast: expanding the loop per entry point instead of sharing it cost ~900 bytes. ACME
 only _warns_ when the next segment starts inside this one, so an overflow silently gets the tail of the code overwritten
 by the song binary and shows up as a dead engine, not a build failure — `engine.acme` now turns that into an `!error`.
@@ -575,7 +608,10 @@ Its `petscii()` reproduces the `EF-Name:` magic from section 6 as a plain case s
 
 ### Tunables — top of `engine.acme`
 
-`SCROLL_SPEED` (1 or 2), `SPRITES`, `PANEL_SPRITES`, `SPRITE_SLOTS`, `TILE_COLS`/`TILE_ROWS`, `SPRITES_MAX_Y`, `TILES`,
+`SCROLL_SPEED` is **not** a tunable any more: it is fixed at 2, four soft scroll steps per char, and the copy
+scheduling and the half-resolution `SPRITE_X` step both assume it.
+
+`SPRITES`, `PANEL_SPRITES`, `SPRITE_SLOTS`, `TILE_COLS`/`TILE_ROWS`, `SPRITES_MAX_Y`, `TILES`,
 `COPY_*_FRAMES`. These feed `!if`/`!for` conditionals throughout `raster.acme` and `tiles.acme` that generate
 structurally different code — e.g. `SPRITES = 0` inlines `increment_vic_ctrl_y` as a macro, otherwise it becomes a
 `jsr`-able routine with different cycle budgets.
@@ -616,8 +652,9 @@ make regress REGRESS_REF=regress-before   # ... and diff rendering against it
 ```
 
 `tools/regress.sh` builds `engine.acme` with `-DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n` at eight stop frames, runs each
-headless with `-jamaction 5` so a `jam` quits the emulator, and reports failures. `AUTOPILOT_TBL` in `joystick.acme`
-is the scripted stick: each direction alone, both diagonals, and three direction-reversal patterns — reversals matter
+headless with `-jamaction 5` so a `jam` quits the emulator, and reports failures. `AUTOPILOT_TBL` (written by `+autopilot_table` in `joystick.acme`,
+placed at a fixed page outside the code segment by `lib/mem.acme`, because 256 bytes of test data in the code segment
+push a `-DAUTOPILOT` build past `SONG_DATA`) is the scripted stick: each direction alone, both diagonals, and three direction-reversal patterns — reversals matter
 because they re-seed the copy counter and jump the cursor to the opposite edge while a copy is still in flight.
 
 **The autopilot freezes `JOYSTICK` completely once it has replayed `AUTOPILOT_FRAMES` frames** — no scroll, no colour
@@ -625,7 +662,7 @@ cycling. That is not cosmetic: with the engine still animating, the exit screens
 happens to be stopped on and the same binary produces different images run to run. Don't remove the freeze.
 
 Two things this has already established, so don't re-derive them: rapid direction reversal and diagonal scrolling are
-clean at both `SCROLL_SPEED` values, and the copies overrunning their nominal frame budget on a diagonal (they
+clean at both `SCROLL_SPEED` values (when there still were two), and the copies overrunning their nominal frame budget on a diagonal (they
 serialise — `COPY_TILES` finishes `COL_COPY` before touching `ROW_COPY`) is absorbed by the spare rows/columns
 `SCROLL_ROWS = SCREEN_ROWS-2` leaves.
 
@@ -634,7 +671,8 @@ serialise — `COPY_TILES` finishes `COL_COPY` before touching `ROW_COPY`) is ab
 `make regress` only tells you whether the budget was blown. To measure how much is left, temporarily parameterise the
 `-DDEVELOP` overrun check's `cmp #LINE_0-1`, force the stick (`sed` the `lda CIA1_DATA_PORT_A` in `joystick.acme`), and
 bisect the threshold over a long run: the lowest value that does _not_ jam is the raster line `last_irq` finishes on.
-`LINE_0-1 = 47` is the limit.
+The limit is the check's own threshold, `LINE_0-1` = 44 (`LINE_0` = `FIRST_BADLINE-3` = 45): a reading of 44 just passes, 45
+and up jams the shipped `-DDEVELOP` build.
 
 Do this over **thousands** of frames, not over the autopilot — the worst case is rare. Measuring the diagonal phase of
 one `AUTOPILOT_TBL` pass reported line 18 for a build whose true worst case was 36.
@@ -652,8 +690,9 @@ Two ways to get a confidently wrong answer here, both learned the hard way:
   `tools/regress.sh` greps the run log for `Main CPU: JAM`, and anything bisecting the budget has to do the same.
   Detecting by screenshot makes every threshold "pass", so the bisect bottoms out at whatever floor it was given — which looks exactly like a build with enormous headroom.
 
-**The reading depends on `SCROLL_SPEED`**, and heavily: doubling it halves `COPY_*_FRAMES`, so every copy does twice the
-chars per frame. Reference points, all diagonal:
+**The reading depended on `SCROLL_SPEED`**, and heavily: doubling it halves `COPY_*_FRAMES`, so every copy does twice the
+chars per frame.
+Speed 1 is gone now, so only the speed-2 rows still describe the engine. Reference points, all diagonal:
 
 | build                                      | `SCROLL_SPEED` | frame ends on |
 | ------------------------------------------ | -------------- | ------------- |
@@ -665,11 +704,16 @@ chars per frame. Reference points, all diagonal:
 | the map as one flat 32×32 area             | 2              | ~line 43      |
 | ... re-measured with the alternating stick  | 2              | line 46       |
 | `TILES` 185 → 128, planes page-aligned     | 2              | line 44       |
+| same build, **all four diagonals**         | 2              | line 46       |
+| char copy inlined, no per-char `clc`       | 2              | line 42       |
+| `.up`/`.down` slots, one `$01` switch/char | 2              | line 40       |
+| column copy: patched `sta abs,y` pixels    | 2              | line 35       |
 
 The last two rows are one build apart and were each confirmed by a repeat pass, so they also calibrate the two workloads against each other:
 the alternating stick is the harsher of the two, and the old ~43 reading was optimistic.
 
-So on that workload there are three raster lines of headroom at `SCROLL_SPEED` 2, and the flat-map cursor arithmetic
+So on that workload there is **no** headroom at `SCROLL_SPEED` 2 — line 44 is exactly the limit, and the line 46 build
+before it was two lines over — and the flat-map cursor arithmetic
 (`+step_map_ptr`, a 16-bit `+AREA_COLS` per tile instead of an `inc` of a row byte) accounts for roughly three of the
 lines that went. Anything else added to `last_irq` at this speed needs measuring, not guessing.
 
@@ -678,8 +722,19 @@ drives down+right and up+left. Driving up+right and down+left instead (`$f6`/`$f
 reaches the clamps) jams the `-DDEVELOP` overrun check on the committed engine of 2026-12-22, before any of the camera
 work; so do two of three orderings of all four diagonals. The camera reaching the edges only changed which frames get
 hit: on one ordering the old build's worst frame ended one line inside the limit and the new one's one line past it.
-Measure with all four diagonals from now on — the two-diagonal readings in the table above are optimistic, and there
-is no headroom at speed 2 until this is fixed.
+Measure with all four diagonals from now on — the two-diagonal readings in the table above are optimistic.
+
+The last three rows of the table are that workload: the stick cycles down+right, up+left, up+right, down+left, 128
+frames each (`$f5`, `$fa`, `$f6`, `$f9`, picked by bits 7-8 of a 16-bit frame counter at `$3600`), and each threshold
+runs for 200M cycles, about 10,000 frames. 100M cycles read 45 for the build that 200M read 46 for, so the worst frame
+is rare enough that the run length matters. All thresholds run in parallel in about 30 seconds, so there is no reason
+to bisect sequentially. The copy-loop optimisations brought the worst frame from 46 to **35**, nine lines of headroom against the limit of 44
+on every diagonal (the last reading confirmed at 400M cycles).
+
+`make regress` does not reach the copy's rare paths, so rendering was also checked differentially: both trees driven
+by that same four-diagonal stick for N frames and then frozen, for twenty values of N up to 5000, compared screenshot
+for screenshot. Build both *without* `-DDEVELOP` for that, or the old tree's overruns jam it. A `jam` planted in
+`.ring_wrap` confirmed the bitmap ring wrap is taken within the first ~1100 frames.
 
 Beware a **spurious jam**: one sweep of this reported line 40 for a build whose real worst case is 12, and a rerun of
 the identical tree gave 10. Confirm any surprising reading with a repeat before acting on it — and note the readings can

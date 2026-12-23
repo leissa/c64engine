@@ -134,7 +134,8 @@ TILE_MAP_END = $3600;            the guard band ends below here: $3400 - $357f
 TILE_COLOR  = $9000; - $92ff,  768b
 TILE_SCREEN = $9300; - $95ff,  768b
 TILE_PIXELS = $9600; - $adff,  6k
-;             $ae00 - $bfff, 4.5k free
+AUTOPILOT_TBL = $ae00; - $aeff, -DAUTOPILOT only: the scripted stick, see joystick.acme
+;             $af00 - $bfff, 4.25k free (all of $ae00 - $bfff without -DAUTOPILOT)
 ;---------------------------------36k
 
 VIC_BANK      = $c000;

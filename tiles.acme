@@ -1,8 +1,20 @@
-!macro copy_tile_char .char {
-    ldy #0
+; Copy one char of the tile whose index is in x: its colour RAM and screen bytes and its 8 bitmap rows.
+; Inlined into every slot of the copy loop rather than called: the slot already knows which char it copies, so a
+; jsr/rts pair would cost 12 cycles a char for nothing.
+; Leaves the carry alone, which the slot relies on -- see tile_slot.
+;
+; The bitmap needs RAM_ROM_SELECTION at ALL_RAM, because half of it is under the I/O area, and colour RAM needs it
+; at ALL_RAM_WITH_IO.  Switching there and back for every char is 10 cycles, so consecutive chars take turns instead:
+;
+;   .up    enters with I/O and y = 0: colour and screen, switch to ALL_RAM, rows 0..7; leaves ALL_RAM and y = 7
+;   .down  enters with ALL_RAM and y = 7: rows 7..0, switch to I/O, screen and colour; leaves I/O and y = 0
+;
+; Each leaves exactly what the other expects, so a run of alternating slots pays one switch and no ldy per char.
+; Both are the same size, which the uniform slot assertions need.
+!macro copy_tile_char .stride, .char, .up, .slot_start {
+!if .up {
     lda TILE_COLOR+(.char*TILES), x
     sta (COLOR_POS_LO_TMP), y
-
     lda TILE_SCREEN+(.char*TILES), x
     sta (SCREEN_POS_LO_TMP), y
 
@@ -11,45 +23,84 @@
 
     !for .row, 0, 7 {
         lda TILE_PIXELS+(.char*8*TILES)+(.row*TILES), x
-        sta (PIXEL_POS_LO_TMP), y
-        !if .row != 7 {
-            iny
-        }
+        +copy_tile_pixel_store .stride, .row, .up, .slot_start
+    }
+} else {
+    !for .row, 7, 0 {
+        lda TILE_PIXELS+(.char*8*TILES)+(.row*TILES), x
+        +copy_tile_pixel_store .stride, .row, .up, .slot_start
     }
 
     lda #ALL_RAM_WITH_IO
     sta RAM_ROM_SELECTION
 
-    rts
+    lda TILE_SCREEN+(.char*TILES), x
+    sta (SCREEN_POS_LO_TMP), y
+    lda TILE_COLOR+(.char*TILES), x
+    sta (COLOR_POS_LO_TMP), y
+}
 }
 
-copy_tile_char0 !zone { +copy_tile_char 0 }
-copy_tile_char1 !zone { +copy_tile_char 1 }
-copy_tile_char2 !zone { +copy_tile_char 2 }
-copy_tile_char3 !zone { +copy_tile_char 3 }
-copy_tile_char4 !zone { +copy_tile_char 4 }
-copy_tile_char5 !zone { +copy_tile_char 5 }
-
-; Every copy_tile_charN comes out of the same macro, so they are all the same
-; length and the routine for char N can be addressed arithmetically.  That is
-; what lets the unrolled loop below call one directly instead of running a char
-; index down a cmp/bne chain.
-TILE_CHARS          = TILE_COLS * TILE_ROWS
-COPY_TILE_CHAR_SIZE = copy_tile_char1 - copy_tile_char0
-
-!if TILE_CHARS != 6 {
-    !error "TILE_COLS*TILE_ROWS = ", TILE_CHARS, " but only copy_tile_char0..5 are defined"
+; Along a column copy (stride 1) the chars are consecutive in the bitmap, so a pixel row is stored with sta abs,y:
+; the operand's high byte is the bitmap page, patched in by the variant's .patch_page, its low byte the row, and y the
+; char's offset in the page.  5 cycles a store and no iny/dey, against 6 and an iny/dey for sta (zp),y.
+; PIXEL_STORE_*_BASE give where each store sits in its slot, which .patch_page relies on; asserted here so the two
+; cannot drift apart.  Along a row copy each char is 320 bytes on, a new page every time, so it keeps sta (zp),y.
+!macro copy_tile_pixel_store .stride, .row, .up, .slot_start {
+!if .stride = 1 {
+    !if .up {
+        !set .expect = PIXEL_STORE_UP_BASE + 6*.row
+    } else {
+        !set .expect = PIXEL_STORE_DOWN_BASE + 6*(7-.row)
+    }
+    !if * - .slot_start != .expect {
+        !error "pixel store for row ", .row, " is at slot offset ", * - .slot_start, ", .patch_page expects ", .expect
+    }
+    sta BITMAP+.row, y
+} else {
+    sta (PIXEL_POS_LO_TMP), y
+    !if .up {
+        !if .row != 7 { iny }
+    } else {
+        !if .row != 0 { dey }
+    }
+}
 }
 
-!if copy_tile_char5 - copy_tile_char0 != 5 * COPY_TILE_CHAR_SIZE {
-    !error "copy_tile_charN routines are not uniformly sized"
-}
+; slot offset of the sta abs,y for a row: .up slots open with 14 bytes of colour, screen and $01 switch, then
+; 6 bytes per row (lda abs,x + sta abs,y); .down slots start straight on row 7
+PIXEL_STORE_UP_BASE   = 14 + 3
+PIXEL_STORE_DOWN_BASE = 3
+TILE_CHARS = TILE_COLS * TILE_ROWS
 
-!macro jsr_copy_tile_char .char {
-    jsr copy_tile_char0 + .char * COPY_TILE_CHAR_SIZE
-}
-
-!macro iterate_dst_ptrs .stride {
+; Step the destination on by one char.
+;
+; Along a column copy (stride 1) the bitmap position is y plus the patched page, see copy_tile_pixel_store, and the
+; screen and colour pointers are biased by -y so that (zp),y still lands on the char: a char is 1 screen byte and 8
+; bitmap bytes on, so y goes +8 and the bias -7.  Expects the carry set and leaves it set, which is what the two
+; additions want: adc #7 with the carry set is +8 and leaves it clear unless y wrapped, and sbc #6 with the carry
+; clear is -7 and leaves it set unless it borrowed.  A wrap of y is a new bitmap page, which .page_cross patches in.
+;
+; Along a row copy, it expects the carry clear and leaves it clear: every high byte it adds to stays well below $ff,
+; so no path through it can carry out.  Either way that is what lets the slots go without a clc or sec each.
+!macro iterate_dst_ptrs .stride, .page_cross {
+!if .stride = 1 {
+    tya
+    adc #7
+    tay
+    bcc +
+    jsr .page_cross                 ; returns with the carry clear
++
+    lda SCREEN_POS_LO_TMP
+    sbc #6
+    sta SCREEN_POS_LO_TMP
+    sta COLOR_POS_LO_TMP
+    bcs +
+    dec SCREEN_POS_HI_TMP
+    dec COLOR_POS_HI_TMP
+    sec
++
+} else {
     ; pixel pointer
     lda PIXEL_POS_LO_TMP
     adc #(8*.stride % 256) ; + 64
@@ -78,26 +129,8 @@ COPY_TILE_CHAR_SIZE = copy_tile_char1 - copy_tile_char0
     sta SCREEN_POS_HI_TMP
 +
 }
+}
 
-; depends on TILE_COLS and TILE_ROWS
-;select_and_copy_tile_char !zone {
-;    !for .char, 0, 5 {
-;        !if .char != 5 {
-;            !if .char != 0 {
-;                cmp #.char
-;            }
-;            bne +
-;        }
-;        !if .char = 0 { jsr copy_tile_char0 }
-;        !if .char = 1 { jsr copy_tile_char1 }
-;        !if .char = 2 { jsr copy_tile_char2 }
-;        !if .char = 3 { jsr copy_tile_char3 }
-;        !if .char = 4 { jsr copy_tile_char4 }
-;        !if .char = 5 { jsr copy_tile_char5 }
-;        rts
-;+
-;    }
-;}
 
 !macro init_ptrs .stride {
 !if .stride = 1 {
@@ -179,10 +212,12 @@ COPY_TILE_CHAR_SIZE = copy_tile_char1 - copy_tile_char0
 ;   0..TILE_ROWS-1.
 ;
 ;   Once the loop is unrolled by the cycle length and specialised on the fixed
-;   coordinate, the sub char -- and so which copy_tile_charN to call -- is a
-;   compile time constant per slot.  That removes, per char, the recomputation of
-;   tile_row*TILE_COLS + tile_col, the cmp/bne chain that turned it into a call,
-;   and all of the sub char bookkeeping in the old iterate_src_ptrs.  The
+;   coordinate, the sub char -- and so which planes copy_tile_char reads -- is a
+;   compile time constant per slot, and the char copy is inlined into the slot.
+;   That removes, per char, the recomputation of tile_row*TILE_COLS + tile_col,
+;   any dispatch on it, the jsr/rts, and all of the sub char bookkeeping in the
+;   old iterate_src_ptrs.  Even and odd slots copy in opposite orders so that
+;   consecutive chars share one RAM_ROM_SELECTION switch; see copy_tile_char.  The
 ;   map byte is shared by every slot of a tile, so it is now fetched once per
 ;   tile rather than once per char.
 ;
@@ -222,11 +257,12 @@ COPY_TILE_CHAR_SIZE = copy_tile_char1 - copy_tile_char0
 }
 }
 
-; one unrolled slot of a tile
-!macro tile_slot .stride, .char, .next_exit {
-    +jsr_copy_tile_char .char
-    clc
-    +iterate_dst_ptrs .stride
+; One unrolled slot of a tile.  It leaves the carry as it found it -- set along a column copy, clear along a row copy,
+; see iterate_dst_ptrs.  Even slots copy .up and odd ones .down, see copy_tile_char.
+!macro tile_slot .stride, .char, .up, .next_exit, .page_cross {
+.start
+    +copy_tile_char .stride, .char, .up, .start
+    +iterate_dst_ptrs .stride, .page_cross
     dec ITERATIONS
     +jeq .next_exit
 }
@@ -239,6 +275,15 @@ COPY_TILE_CHAR_SIZE = copy_tile_char1 - copy_tile_char0
 } else {
     !set .period = TILE_ROWS
     !set .phase  = ROW_TILE_ROW       ; sub row, cycles
+}
+!if .stride = 1 {
+    ; patch the bitmap page into this variant's pixel stores, unless they still hold it from the last frame
+    lda PIXEL_POS_HI_TMP
+.patched = *+1
+    cmp #0                          ; self-modified: the page last patched in; 0 is never one
+    beq +
+    jsr .patch_page
++
 }
     ; aim both map reads at the tile the prologue staged
     lda MAP_POS_LO_TMP
@@ -257,6 +302,24 @@ COPY_TILE_CHAR_SIZE = copy_tile_char1 - copy_tile_char0
             cmp #.s
             bne +
         }
+        ; an even slot wants I/O, an odd one ALL_RAM; the copy starts with I/O.  Along a row copy an even slot also
+        ; wants y = 0 and an odd one y = 7; along a column copy y is the bitmap offset the prologue set.
+        !if .s & 1 {
+            !if .stride != 1 {
+                ldy #7
+            }
+            lda #ALL_RAM
+            sta RAM_ROM_SELECTION
+        } else {
+            !if .stride != 1 {
+                ldy #0
+            }
+        }
+        !if .stride = 1 {
+            sec                     ; the column copy's slots run with the carry set ...
+        } else {
+            clc                     ; ... the row copy's with it clear
+        }
         jmp .slots + .s * (.slot1 - .slots)
 +
     }
@@ -274,11 +337,22 @@ COPY_TILE_CHAR_SIZE = copy_tile_char1 - copy_tile_char0
         } else {
             !set .char = .s * TILE_COLS + .fixed
         }
-        +tile_slot .stride, .char, .exits + ((.s+1) % .period) * (.exit1 - .exits)
+        +tile_slot .stride, .char, (.s & 1) = 0, .exits + ((.s+1) % .period) * (.exit1 - .exits), .page_cross
     }
 .slots_end
+!if .period & 1 {
+    ; an odd period ends on an .up slot, and slot 0 is .up too: hand it back I/O (and y = 0 along a row copy)
+    !if .stride != 1 {
+        ldy #0
+    }
+    lda #ALL_RAM_WITH_IO
+    sta RAM_ROM_SELECTION
+}
     ; tile done, step to the next one
     +step_map_ptr .stride, .map_loop
+!if .stride != 1 {
+    clc                             ; the row step's adc may have carried; the slots want it clear
+}
     jmp .tile_loop
 
 .exits
@@ -296,11 +370,61 @@ COPY_TILE_CHAR_SIZE = copy_tile_char1 - copy_tile_char0
     ; the tile was completed, so the next frame starts on the following one
     +step_map_ptr .stride, .map_loop
 .finish
+    ; whichever slot stopped, leave the I/O area switched back in
+    lda #ALL_RAM_WITH_IO
+    sta RAM_ROM_SELECTION
     lda .map_loop+1
     sta MAP_POS_LO_TMP
     lda .map_loop+2
     sta MAP_POS_HI_TMP
     jmp .epilogue
+
+!if .stride = 1 {
+; y wrapped past the end of a bitmap page: move on to the next one, wrapping the 8k ring, and move the screen and
+; colour bias with it -- +256 for the page y gave back, and -1024 more when the screen ring wrapped too, which it does
+; at exactly the same char as the bitmap ring.  Entered with the carry set, returns with it clear.  Keeps x and y.
+.page_cross
+    lda PIXEL_POS_HI_TMP
+    adc #0                          ; +1
+    cmp #>(BITMAP + $2000)
+    beq .ring_wrap
+    sta PIXEL_POS_HI_TMP
+    jsr .patch_page
+    inc SCREEN_POS_HI_TMP
+    inc COLOR_POS_HI_TMP
+    clc
+    rts
+.ring_wrap
+    lda #>BITMAP
+    sta PIXEL_POS_HI_TMP
+    jsr .patch_page
+    lda SCREEN_POS_HI_TMP
+    sec
+    sbc #3
+    sta SCREEN_POS_HI_TMP
+    sec
+    lda COLOR_POS_HI_TMP
+    sbc #3
+    sta COLOR_POS_HI_TMP
+    clc
+    rts
+
+; a = the bitmap page: write it into the high byte of every pixel store of this variant's slots.  Keeps x and y.
+.patch_page
+    sta .patched
+    !for .s, 0, .period-1 {
+        !for .row, 0, 7 {
+            !if (.s & 1) = 0 {
+                sta .slots + .s * (.slot1 - .slots) + PIXEL_STORE_UP_BASE + 6*.row + 2
+            } else {
+                sta .slots + .s * (.slot1 - .slots) + PIXEL_STORE_DOWN_BASE + 6*(7-.row) + 2
+            }
+        }
+    }
+    rts
+} else {
+.page_cross                         ; unused along a row copy
+}
 
 !if .slots_end - .slots != .period * (.slot1 - .slots) {
     !error "tile slots are not uniformly sized"
@@ -364,6 +488,20 @@ COPY_TILE_CHAR_SIZE = copy_tile_char1 - copy_tile_char0
     lda .pixel_pos_hi_tmp
     sta PIXEL_POS_HI_TMP
 
+!if .stride = 1 {
+    ; y is the bitmap offset in its page and the screen and colour pointers are biased by -y, see iterate_dst_ptrs
+    ldy PIXEL_POS_LO_TMP
+    lda SCREEN_POS_LO_TMP
+    sec
+    sbc PIXEL_POS_LO_TMP
+    sta SCREEN_POS_LO_TMP
+    sta COLOR_POS_LO_TMP
+    bcs +
+    dec SCREEN_POS_HI_TMP
+    dec COLOR_POS_HI_TMP
++
+}
+
     ; pick the loop specialised on this copy's fixed tile coordinate
     lda .fixed_coordinate
     !for .variant, 0, .variant_count-1 {
@@ -389,6 +527,18 @@ COPY_TILE_CHAR_SIZE = copy_tile_char1 - copy_tile_char0
 }
 
 .epilogue
+!if .stride = 1 {
+    ; back to plain pointers: the bitmap one is the page and y, the screen and colour ones lose their bias
+    sty PIXEL_POS_LO_TMP
+    tya
+    clc
+    adc SCREEN_POS_LO_TMP
+    sta SCREEN_POS_LO_TMP
+    bcc +
+    inc SCREEN_POS_HI_TMP
+    inc COLOR_POS_HI_TMP
++
+}
     lda MAP_POS_LO_TMP
     sta .map_pos_lo_tmp
 

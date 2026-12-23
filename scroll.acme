@@ -70,7 +70,7 @@ SCROLL_ROWS = SCREEN_ROWS-2
 ; SPRITE_WRAP_MARGIN is what a sprite is recycled *above* SPRITE_MULTIPLEX_START, and the
 ; only thing it has to cover is the wrap being noticed late: the order consulted
 ; is the one sorted at the end of the previous frame, so a wrap can be seen up to
-; two frames late and the sprite travels SCROLL_SPEED lines in each of them.
+; two frames late and the sprite travels SCROLL_SPEED = 2 lines in each of them.
 ;
 ; It used to be 4 on the theory that the four slots fill in sequence and the last
 ; one needs room.  Measured, that is not the binding constraint: instrument the
@@ -384,15 +384,9 @@ DECREMENT_HARD_Y !zone {
     ; SPRITE_Y is full resolution, so it tracks the camera pixel for pixel
     !if .direction = 1 { jsr SCROLL_SPRITES_U } else { jsr SCROLL_SPRITES_D }
   } else {
-    ; SPRITE_X is half resolution, so it may only move every second pixel of
-    ; camera travel.  SOFT_X visits each of 0..7 once per char at SCROLL_SPEED 1
-    ; (giving 4 steps per 8 pixels) and only even values at SCROLL_SPEED 2
-    ; (giving 4 steps per 8 pixels again), so this one gate serves both.
-    lda SOFT_X
-    and #1
-    bne +
+    ; SPRITE_X is half resolution, so one unit is exactly one SCROLL_SPEED step of the camera
+    !if SCROLL_SPEED != 2 { !error "SPRITE_X steps one unit per scroll, which is two pixels only at SCROLL_SPEED 2" }
     !if .direction = 1 { jsr SCROLL_SPRITES_L } else { jsr SCROLL_SPRITES_R }
-+
   }
 }
 

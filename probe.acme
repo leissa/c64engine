@@ -1,0 +1,178 @@
+; -DHIDDEN_PROBE only: which screen ring cells can be seen at the frozen scroll position.
+;
+; Once the autopilot has frozen, this paints every cell of the 1024 byte ring a solid colour that says where the cell
+; sits relative to the display start SCREEN_COLS*HARD_Y - HARD_X: relative offset k gives row R = k/40, column C =
+; k%40.  Column 39 is white, column 0 light grey, column 38 light red, and every other cell takes a colour from R mod 8.
+; A screenshot then shows directly which relative rows and columns are visible.
+; 8 cells per frame, so the frozen frames stay inside the off-screen budget; the whole ring takes 128 frames.
+
+PROBE_K_LO   = $f8 ; relative offset of the next cell, 0..1023
+PROBE_K_HI   = $f9
+PROBE_COL    = $fa ; C of that cell
+PROBE_ROW    = $fb ; R of that cell
+PROBE_PTR_LO = $fc ; scratch pointer
+PROBE_PTR_HI = $fd
+PROBE_START_LO = $fe ; display start, ring offset
+PROBE_START_HI = $ff
+
+PROBE_STATE
+    !by 0 ; 0 = not started, 1 = painting, 2 = done
+
+probe_row_colors
+    !by RED, CYAN, PURPLE, GREEN, BLUE, YELLOW, ORANGE, BROWN
+
+hidden_probe !zone {
+    ; wait out a copy still in flight at the freeze, or the two together blow the budget
+    lda COL_COPY
+    ora ROW_COPY
+    beq +
+    rts
++
+    lda PROBE_STATE
+    cmp #2
+    bne +
+    rts
++
+    cmp #1
+    beq .paint
+
+    ; start = (SCREEN_COLS*HARD_Y - HARD_X) & 1023
+    lda #0
+    sta PROBE_START_LO
+    sta PROBE_START_HI
+    sta PROBE_K_LO
+    sta PROBE_K_HI
+    sta PROBE_COL
+    sta PROBE_ROW
+    ldx HARD_Y
+    beq .mul_done
+-
+    clc
+    lda PROBE_START_LO
+    adc #SCREEN_COLS
+    sta PROBE_START_LO
+    bcc +
+    inc PROBE_START_HI
++
+    dex
+    bne -
+.mul_done
+    sec
+    lda PROBE_START_LO
+    sbc HARD_X
+    sta PROBE_START_LO
+    lda PROBE_START_HI
+    sbc #0
+    and #3
+    sta PROBE_START_HI
+    lda #1
+    sta PROBE_STATE
+
+.paint
+    ldx #8
+.cell
+    ; cell = (start + k) & 1023, kept in PROBE_PTR as an offset for now
+    clc
+    lda PROBE_START_LO
+    adc PROBE_K_LO
+    sta PROBE_PTR_LO
+    lda PROBE_START_HI
+    adc PROBE_K_HI
+    and #3
+    sta PROBE_PTR_HI
+
+    ; colour
+    lda PROBE_COL
+    cmp #39
+    bne +
+    lda #WHITE
+    bne .have_color
++
+    cmp #0
+    bne +
+    lda #LIGHT_GREY
+    bne .have_color
++
+    cmp #38
+    bne +
+    lda #LIGHT_RED
+    bne .have_color
++
+    lda PROBE_ROW
+    and #7
+    tay
+    lda probe_row_colors, y
+.have_color
+    sta .color
+
+    ; colour RAM and screen
+    lda PROBE_PTR_HI
+    sta .ring_hi
+    clc
+    adc #>COLOR_RAM
+    sta PROBE_PTR_HI
+    ldy #0
+    lda .color
+    sta (PROBE_PTR_LO), y
+    lda .ring_hi
+    clc
+    adc #>SCREEN
+    sta PROBE_PTR_HI
+    lda .color
+    sta (PROBE_PTR_LO), y
+
+    ; bitmap: 8 bytes of %11 at BITMAP + 8*cell
+    lda .ring_hi
+    sta PROBE_PTR_HI
+    asl PROBE_PTR_LO
+    rol PROBE_PTR_HI
+    asl PROBE_PTR_LO
+    rol PROBE_PTR_HI
+    asl PROBE_PTR_LO
+    rol PROBE_PTR_HI
+    lda PROBE_PTR_HI
+    clc
+    adc #>BITMAP
+    sta PROBE_PTR_HI
+    lda #ALL_RAM
+    sta RAM_ROM_SELECTION
+    lda #$ff
+    ldy #7
+-
+    sta (PROBE_PTR_LO), y
+    dey
+    bpl -
+    lda #ALL_RAM_WITH_IO
+    sta RAM_ROM_SELECTION
+
+    ; k++, C/R follow
+    inc PROBE_K_LO
+    bne +
+    inc PROBE_K_HI
++
+    inc PROBE_COL
+    lda PROBE_COL
+    cmp #SCREEN_COLS
+    bne +
+    lda #0
+    sta PROBE_COL
+    inc PROBE_ROW
++
+    lda PROBE_K_HI
+    cmp #4
+    bne +
+    lda #2
+    sta PROBE_STATE
+    rts
++
+    dex
+    beq +
+    jmp .cell
++
+    rts
+
+.ring_hi
+    !by 0
+.color
+    !by 0
+}
