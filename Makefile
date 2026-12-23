@@ -76,7 +76,7 @@ Q ?= @
 # make would treat it as up to date
 .DELETE_ON_ERROR:
 
-.PHONY: all clean distclean run run-dev dev regress test check-assets cartboot budget difftest
+.PHONY: all clean distclean run run-dev dev regress test check-assets cartboot budget difftest check-vsptest vsptest
 
 all: $(CRT)
 
@@ -149,9 +149,24 @@ difftest:
 	@echo '===> DIFFTEST against $(DIFF_REF)'
 	$(Q)X64SC='$(X64SC)' ACME_BIN='$(ACME)' $(DIFFTEST) $(DIFF_REF) $(DIFFTEST_OUT)
 
+# A program of its own for a real C64: does it have the VSP bug, which corrupts RAM when the engine scrolls sideways?
+VSPTEST_ACME := src/test/vsptest.acme
+VSPTEST_PRG  := vsptest.prg
+
+vsptest: $(VSPTEST_PRG)
+
+$(VSPTEST_PRG): $(VSPTEST_ACME)
+	@echo '===> ACME $<'
+	$(Q)$(ACME) -f cbm -o $@ $<
+
+# ... and does it find the bug where VICE emulates it, and only there?
+check-vsptest: $(VSPTEST_PRG)
+	@echo '===> CHECK $<'
+	$(Q)$(PYTHON) tools/vsptest.py --x64sc $(X64SC) $<
+
 clean:
 	@echo '===> CLEAN'
-	$(Q)rm -f $(CRT) $(ENGINE_OBJ) $(DEV_CRT) $(DEV_OBJ) $(EFBOOT_BIN) $(OUT).prg labels.l $(VICE_LABELS)
+	$(Q)rm -f $(CRT) $(ENGINE_OBJ) $(DEV_CRT) $(DEV_OBJ) $(EFBOOT_BIN) $(OUT).prg $(VSPTEST_PRG) labels.l $(VICE_LABELS)
 	$(Q)rm -rf $(REGRESS_OUT) $(BUDGET_OUT) $(DIFFTEST_OUT)
 
 distclean: clean

@@ -102,6 +102,7 @@ Read it top to bottom and you have the image's layout.
 | `raster.acme`         | the IRQ chain and `last_irq`, which place the sprite code                               |
 | `tiles.acme`          | `COPY_TILES`                                                                            |
 | `test/autopilot.acme` | `-DAUTOPILOT`/`-DSTICK_DIAGONALS`: the scripted sticks, the freeze and `AUTOPILOT_TBL`  |
+| `test/vsptest.acme`   | not part of the engine: `make vsptest`, a test for the VSP bug, see _Testing_           |
 | `test/probe.acme`     | `-DHIDDEN_PROBE`: paints the screen ring to show which cells are visible                |
 | `lib/*.acme`          | hardware definitions, the memory map, and `std.acme`'s macro vocabulary                 |
 
@@ -753,6 +754,13 @@ make difftest DIFF_REF=HEAD               # rendering after long diagonal runs, 
   black border and a picture in the middle. `x64`, because it is the emulator that shows boot-state bugs (see
   _Cartridge boot_).
 - **`budget`** and **`difftest`** are below, under _Measuring the off-screen budget_.
+
+**The VSP bug** corrupts RAM on a minority of real C64s when the engine scrolls sideways: bytes whose address ends in 7 or f.
+Nothing here protects the engine against it. `make vsptest` builds `vsptest.prg`, a program of its own that tells whether a
+C64 is affected, meant to become a start-up test one day; its own code has to stay clear of those addresses, see
+`src/test/vsptest.acme`. `make check-vsptest` runs it under VICE with and without `-VICIIvspbug`, which emulates the bug.
+VICE draws one of several power-on states with it, `-seed` picks it: of the seeds 1-24, 13 crash or garble the engine within
+333 frames, and all of those are among the 20 where the test reports the bug.
 
 **CI** (`.github/workflows/ci.yml`) runs `make` and `make test` on every push and PR, and `make budget` in a second job.
 On a PR it also compares `make regress` against the base branch, as a warning rather than a failure since a rendering

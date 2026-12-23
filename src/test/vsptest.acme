@@ -1,0 +1,601 @@
+; Does this C64 have the VSP bug?  A program of its own, not part of the engine: 'make vsptest' builds vsptest.prg.
+;
+; The engine scrolls sideways by starting a bad line in the middle of a raster line, while the VIC is idle (VSP, or DMA
+; delay).  On some C64s that corrupts RAM: a bit in a byte whose address ends in 7 or f can take the value of the same
+; bit in another such byte of the same page.  See https://www.linusakesson.net/scene/safevsp/
+; This does it 15 times a frame, in the engine's graphics mode and on 36 different cycles, and looks for bytes that change.
+; It keeps running until the C64 is switched off, because a machine may only start to fail when it is warm.
+; And the bug depends on a phase that is random when the C64 is switched on, so one good run says nothing about the next.
+;
+; PAL only: the loop counts 63 cycles a line.
+;
+; **The program sits in the RAM it puts at risk**, so nothing it relies on may be at an address ending in 7 or f:
+;   - code goes through +s, which fills up with nops where an instruction would touch such an address.  All of these
+;     bytes in the code pages are nops then, and equal bytes cannot change each other.
+;   - texts have a nop at these addresses, and the reader skips it.
+;   - zero page variables and the few bytes of stack in use stay clear of them.
+; tools/vsptest.py checks this, and runs the test under VICE with and without its emulation of the bug.
+
+!cpu 6510
+
+FRAGILE      = 7                ; an address is, if its lower three bits are this
+NOP_OPCODE   = $ea
+
+FIRST_LINE   = 116              ; of the first VSP; below the texts
+TRIGGERS     = 15               ; a frame, one every 9 lines: 8 lines of graphics follow each, and then the VIC is idle
+FIRST_CYCLE  = 15               ; of the raster line, for the write that makes the bad line
+DELAYS       = 36               ; that many different cycles from there on
+FRAMES       = 3                ; for each of them
+PAUSE        = 250              ; frames, after a round once something was found
+ROUND        = $1620            ; BCD: TRIGGERS*DELAYS*FRAMES
+!if TRIGGERS*DELAYS*FRAMES != 1620 { !error "ROUND is wrong" }
+
+!ifdef SHOW {
+MODE         = %00111000        ; -DSHOW=n: not black, to see where the VSPs hit, and always with delay n
+} else {
+MODE         = %01111000        ; ECM, BMM and MCM: black, like the engine's band
+}
+TEXT_MODE    = %00011011
+
+SCREEN       = $0400
+COLORS       = $d800
+TEST_RAM     = $4000            ; 32 pages
+TEST_RAM_END = $6000
+
+; zero page, without $07, $0f, $17 ...
+ptr          = $02
+tmp          = $04
+errors       = $08              ; bytes found changed, BCD, stops at 9999
+others       = $0a              ; ... and those at addresses that are not fragile, 0 or 1
+delay        = $0b
+frame        = $0c
+line         = $0d              ; the next VSP's, modulo 8
+count        = $0e
+field        = $10              ; where to enter the nops before the VSP
+odd          = $12
+dst          = $13
+vsps         = $18              ; BCD, 4 bytes, low first
+first_at     = $1c              ; the first changed byte: address, ...
+first_was    = $1e              ; ... what it was before
+first_is     = $20              ; ... and after
+want         = $21
+got          = $22
+; $01ff and $01f7 are fragile; with the stack pointer at $fe there are 7 bytes in between.
+STACK        = $fe
+
+; before every instruction: its size and, where it matters, its cycles
+!set CYCLES = 0
+!macro s .bytes, .cycles {
+    !if (* & 7) + .bytes > FRAGILE {
+        !do while (* & 7) != 0 {
+            nop
+            !set CYCLES = CYCLES + 2
+        }
+    }
+    !set CYCLES = CYCLES + .cycles
+}
+!macro s .bytes { +s .bytes, 0 }
+
+; waste time until CYCLES is .until; clobbers y
+!macro wait_until .until {
+    +s 5, 0
+    !set .n = (.until - CYCLES - 12) / 5
+    !if .n < 1 { !error "no time to wait: ", .until - CYCLES }
+    ldy #.n
+-   dey
+    bne -
+    !set CYCLES = CYCLES + 5*.n + 1
+    !if (.until - CYCLES) & 1 {
+        +s 2, 3
+        bit tmp
+    }
+    !do while CYCLES < .until {
+        nop
+        !set CYCLES = CYCLES + 2
+    }
+    !if CYCLES != .until { !error "waited ", CYCLES, " instead of ", .until }
+}
+
+; a string at a position on the screen, for print_texts
+!macro raw .byte {
+    !if (* & 7) = FRAGILE { !by NOP_OPCODE }
+    !by .byte
+}
+!macro text .row, .col, .string {
+    +raw <(SCREEN + 40*.row + .col)
+    +raw >(SCREEN + 40*.row + .col)
+    !for .i, 0, len(.string)-1 {
+        !if .string[.i] >= 64 { +raw .string[.i] - 64 } else { +raw .string[.i] }
+    }
+    +raw $ff
+}
+
+;-------------------------------------------------------------------------------
+
+* = $0801
+    !by $0b, $08, $0a, $00, $9e, $32, $33, $30, $34, $00, $00, $00      ; 10 SYS 2304
+!if * > $0900 { !error "no room for the BASIC line" }
+    !fill $0900 - *, NOP_OPCODE
+
+* = $0900
+start
+    +s 1 : sei
+    +s 2 : lda #$35             ; no ROMs
+    +s 2 : sta $01
+    +s 2 : ldx #STACK
+    +s 1 : txs
+    +s 1 : cld
+    +s 2 : lda #$7f             ; no timer interrupts
+    +s 3 : sta $dc0d
+    +s 3 : sta $dd0d
+    +s 3 : lda $dc0d
+    +s 3 : lda $dd0d
+    ; RESTORE would jump through $fffa: one NMI that is never acknowledged keeps all others out
+    +s 2 : lda #<an_nmi
+    +s 3 : sta $fffa
+    +s 2 : lda #>an_nmi
+    +s 3 : sta $fffb
+    +s 2 : lda #0
+    +s 3 : sta $dd04
+    +s 3 : sta $dd05
+    +s 2 : lda #$81
+    +s 3 : sta $dd0d
+    +s 2 : lda #$01
+    +s 3 : sta $dd0e
+
+    +s 2 : lda #0
+    +s 3 : sta $d015
+    +s 3 : sta $d01a
+    +s 3 : sta $d020
+    +s 3 : sta $d021
+    +s 3 : sta $d022
+    +s 3 : sta $d023
+    +s 2 : lda #$15             ; bank 0, screen at $0400, upper case and graphics from the ROM
+    +s 3 : sta $d018
+    +s 2 : lda #$18             ; multicolour, which leaves texts in the first 8 colours alone
+    +s 3 : sta $d016
+    +s 2 : lda #$03
+    +s 3 : sta $dd00
+    +s 2 : ldx #0
+    +s 2 : lda #1
+    +s 1
+.colors
+    +s 3 : sta COLORS, x
+    +s 3 : sta COLORS+$100, x
+    +s 3 : sta COLORS+$200, x
+    +s 3 : sta COLORS+$2e8, x
+    +s 1 : inx
+    +s 2 : bne .colors
+
+    +s 2 : lda #0
+    +s 2 : sta errors
+    +s 2 : sta errors+1
+    +s 2 : sta others
+    +s 2 : sta vsps
+    +s 2 : sta vsps+1
+    +s 2 : sta vsps+2
+    +s 2 : sta vsps+3
+    +s 3 : jsr fill_ram
+    +s 3 : jsr print_texts
+
+;-------------------------------------------------------------------------------
+;   a round: DELAYS*FRAMES frames of VSPs, then look at the RAM
+;-------------------------------------------------------------------------------
+round
+!ifdef SHOW {
+    +s 2 : lda #SHOW
+} else {
+    +s 2 : lda #DELAYS-1
+}
+    +s 2 : sta delay
+new_delay
+    +s 2 : lda #FRAMES
+    +s 2 : sta frame
+    ; a nop is two cycles, and an odd one comes from a branch
+    +s 2 : lda delay
+    +s 2 : and #1
+    +s 2 : sta odd
+    +s 2 : lda delay
+    +s 1 : lsr
+    +s 2 : sta tmp
+    +s 1 : sec
+    +s 2 : lda #<nops_end
+    +s 2 : sbc tmp
+    +s 2 : sta field
+    +s 2 : lda #>nops_end
+    +s 2 : sta field+1
+
+new_frame
+    +s 2 : lda #(FIRST_LINE-1) & 7
+    +s 2 : sta line
+    +s 2 : lda #TRIGGERS
+    +s 2 : sta count
+    ; line FIRST_LINE-8; its bit 8 is no concern, the bottom of the frame has been waited for
+    +s 2 : lda #FIRST_LINE-8
+    +s 1
+-
+    +s 3 : cmp $d012
+    +s 2 : bne -
+    nop                         ; about as late as a round of the loop would be
+    nop
+    nop
+    nop
+    +s 3 : jmp .enter
+
+    ; The CPU gets the bus back on cycle 55 of the line of the last VSP, whichever cycle that was on.  So the jitter of the
+    ; wait above is gone after the first one, and every other hits exactly the cycle it should.
+!align 255, 0, NOP_OPCODE
+    !set CYCLES = 0
+.next_vsp
+    +wait_until 19
+.enter
+    +s 1, 2 : clc
+    +s 2, 3 : lda line
+    +s 2, 2 : adc #1
+    +s 2, 2 : and #7
+    +s 2, 3 : sta line
+    +s 2, 2 : adc #1
+    +s 2, 2 : and #7
+    +s 2, 2 : ora #MODE
+    +s 1, 2 : tax
+    +s 2, 3 : lda line
+    +s 2, 2 : ora #MODE
+    +wait_until 4*63 - 20
+    ; Half-way through the 8 lines of graphics: from here on this one is due on the line after the next VSP's, so the VIC
+    ; goes idle and stays it
+    +s 3, 4 : stx $d011
+    +s 1, 2 : tax
+    +s 2, 3 : lda odd
+    ; 9 lines from cycle 55 to FIRST_CYCLE, less the 27 that are not in CYCLES.  Those are measured: with -DSHOW=0 the
+    ; graphics begin in column 2 on the line of a VSP, and a cycle earlier it is a normal bad line and column 0.
+    +wait_until 9*63 + FIRST_CYCLE - 55 - 27
+    +s 1, 2 : lsr               ; carry: one cycle more
+    +s 2, 2 : bcs +
++
+    +s 3, 5 : jmp (field)
+!align 7, 0, NOP_OPCODE
+nops
+    !fill DELAYS/2, NOP_OPCODE
+nops_end
+    !if (nops_end & 7) + 3 > FRAGILE { !error "stx is at a fragile address" }
+    stx $d011                   ; the VSP
+    +s 2 : dec count
+    +s 2 : beq .frame_done
+    +s 3 : jmp .next_vsp
+    !if >nops != >* { !error "the nops cross a page" }
+.frame_done
+
+    +s 2 : lda #252
+    +s 1
+-
+    +s 3 : cmp $d012
+    +s 2 : bne -
+    +s 2 : lda #TEXT_MODE
+    +s 3 : sta $d011
+!ifdef SHOW {
+    +s 3 : jmp new_delay
+}
+    +s 2 : dec frame
+    +s 2 : beq +
+    +s 3 : jmp new_frame
+    +s 1
++
+    +s 2 : dec delay
+    +s 2 : bmi +
+    +s 3 : jmp new_delay
+    +s 1
++
+
+    +s 1 : sed
+    +s 1 : clc
+    +s 2 : lda vsps
+    +s 2 : adc #<ROUND
+    +s 2 : sta vsps
+    +s 2 : lda vsps+1
+    +s 2 : adc #>ROUND
+    +s 2 : sta vsps+1
+    +s 2 : lda vsps+2
+    +s 2 : adc #0
+    +s 2 : sta vsps+2
+    +s 2 : lda vsps+3
+    +s 2 : adc #0
+    +s 2 : sta vsps+3
+    +s 1 : cld
+
+    +s 3 : jsr check_ram
+    +s 3 : jsr print_texts
+    ; The VSPs spoil the texts as well, so once there is something to read stop for a while.
+    +s 2 : lda errors
+    +s 2 : ora errors+1
+    +s 2 : beq .go_on
+    +s 2 : ldx #PAUSE
+    +s 1
+.pause
+    +s 2 : lda #252
+    +s 1
+-
+    +s 3 : cmp $d012
+    +s 2 : bne -
+    +s 1
+-
+    +s 3 : cmp $d012
+    +s 2 : beq -
+    +s 1 : dex
+    +s 2 : bne .pause
+    +s 1
+.go_on
+    +s 3 : jmp round
+
+an_nmi
+    +s 1 : rti
+
+;-------------------------------------------------------------------------------
+;   The pattern: v ^ v<<3 ^ page, with v = the low byte >> 3.  So the 32 fragile bytes of a page differ in every bit.
+;-------------------------------------------------------------------------------
+pattern                         ; of ptr, y -> a
+    +s 1 : tya
+    +s 1 : lsr
+    +s 1 : lsr
+    +s 1 : lsr
+    +s 2 : sta tmp
+    +s 1 : asl
+    +s 1 : asl
+    +s 1 : asl
+    +s 2 : eor tmp
+    +s 2 : eor ptr+1
+    +s 1 : rts
+
+test_ram
+    +s 2 : lda #<TEST_RAM
+    +s 2 : sta ptr
+    +s 2 : lda #>TEST_RAM
+    +s 2 : sta ptr+1
+    +s 2 : ldy #0
+    +s 1 : rts
+
+fill_ram
+    +s 3 : jsr test_ram
+    +s 1
+-
+    +s 3 : jsr pattern
+    +s 2 : sta (ptr), y
+    +s 1 : iny
+    +s 2 : bne -
+    +s 2 : inc ptr+1
+    +s 2 : lda ptr+1
+    +s 2 : cmp #>TEST_RAM_END
+    +s 2 : bne -
+    +s 1 : rts
+
+check_ram
+    +s 3 : jsr test_ram
+.check
+    +s 3 : jsr pattern
+    +s 2 : sta want
+    +s 2 : lda (ptr), y
+    +s 2 : cmp want
+    +s 2 : bne .changed
+.checked
+    +s 1 : iny
+    +s 2 : bne .check
+    +s 2 : inc ptr+1
+    +s 2 : lda ptr+1
+    +s 2 : cmp #>TEST_RAM_END
+    +s 2 : bne .check
+    +s 1 : rts
+
+.changed
+    +s 2 : sta got
+    +s 2 : lda want             ; mend it
+    +s 2 : sta (ptr), y
+    +s 2 : lda errors
+    +s 2 : ora errors+1
+    +s 2 : bne +
+    +s 2 : sty first_at
+    +s 2 : lda ptr+1
+    +s 2 : sta first_at+1
+    +s 2 : lda want
+    +s 2 : sta first_was
+    +s 2 : lda got
+    +s 2 : sta first_is
+    +s 1
++
+    +s 1 : tya
+    +s 2 : and #7
+    +s 2 : cmp #FRAGILE
+    +s 2 : beq +
+    +s 2 : lda #1
+    +s 2 : sta others
+    +s 1
++
+    +s 1 : sed
+    +s 1 : clc
+    +s 2 : lda errors
+    +s 2 : adc #1
+    +s 2 : tax
+    +s 2 : lda errors+1
+    +s 2 : adc #0
+    +s 1 : cld
+    +s 2 : bcs .checked         ; 9999 it stays
+    +s 2 : sta errors+1
+    +s 2 : stx errors
+    +s 3 : jmp .checked
+
+;-------------------------------------------------------------------------------
+;   the screen, all of it every time, because its RAM is as much at risk
+;-------------------------------------------------------------------------------
+print_texts
+    +s 2 : ldx #0
+    +s 2 : lda #$20
+    +s 1
+-
+    +s 3 : sta SCREEN, x
+    +s 3 : sta SCREEN+$100, x
+    +s 3 : sta SCREEN+$200, x
+    +s 3 : sta SCREEN+$2e8, x
+    +s 1 : inx
+    +s 2 : bne -
+    +s 2 : lda #<texts
+    +s 2 : ldx #>texts
+    +s 3 : jsr print
+    +s 2 : ldx #3
+    +s 2 : lda #<(SCREEN + 40*2 + 17)
+    +s 2 : ldy #>(SCREEN + 40*2 + 17)
+    +s 2 : sta dst
+    +s 2 : sty dst+1
+    +s 1
+-
+    +s 2 : lda vsps, x
+    +s 3 : jsr print_byte
+    +s 1 : dex
+    +s 2 : bpl -
+    +s 2 : lda #<(SCREEN + 40*3 + 21)
+    +s 2 : ldy #>(SCREEN + 40*3 + 21)
+    +s 2 : sta dst
+    +s 2 : sty dst+1
+    +s 2 : lda errors+1
+    +s 3 : jsr print_byte
+    +s 2 : lda errors
+    +s 3 : jsr print_byte
+
+    +s 2 : lda errors
+    +s 2 : ora errors+1
+    +s 2 : bne .bad
+    +s 2 : lda vsps+1
+    +s 2 : ora vsps+2
+    +s 2 : beq +                ; nothing done yet
+    +s 2 : lda #5
+    +s 3 : sta $d020
+    +s 2 : lda #<text_good
+    +s 2 : ldx #>text_good
+    +s 3 : jsr print
+    +s 1
++
+    +s 1 : rts
+
+.bad
+    +s 2 : lda #2
+    +s 3 : sta $d020
+    +s 2 : lda #<text_bad
+    +s 2 : ldx #>text_bad
+    +s 2 : ldy others
+    +s 2 : beq +
+    +s 2 : lda #<text_ram
+    +s 2 : ldx #>text_ram
+    +s 1
++
+    +s 3 : jsr print
+    +s 2 : lda #<(SCREEN + 40*4 + 8)
+    +s 2 : ldy #>(SCREEN + 40*4 + 8)
+    +s 2 : sta dst
+    +s 2 : sty dst+1
+    +s 2 : lda first_at+1
+    +s 3 : jsr print_byte
+    +s 2 : lda first_at
+    +s 3 : jsr print_byte
+    +s 2 : lda #<(SCREEN + 40*4 + 18)
+    +s 2 : sta dst
+    +s 2 : lda first_was
+    +s 3 : jsr print_byte
+    +s 2 : lda #<(SCREEN + 40*4 + 26)
+    +s 2 : sta dst
+    +s 2 : lda first_is
+    +s 3 : jmp print_byte
+
+; two hex digits at dst, which moves on; keeps x
+print_byte
+    +s 2 : sta tmp
+    +s 1 : lsr
+    +s 1 : lsr
+    +s 1 : lsr
+    +s 1 : lsr
+    +s 3 : jsr .digit
+    +s 2 : lda tmp
+    +s 2 : and #15
+.digit
+    +s 2 : cmp #10
+    +s 2 : bcc +
+    +s 2 : sbc #9               ; a = 1 is the letter A
+    +s 2 : bcs ++
+    +s 1
++
+    +s 2 : ora #$30
+    +s 1
+++
+    +s 2 : ldy #0
+    +s 2 : sta (dst), y
+    +s 2 : inc dst
+    +s 2 : bne +
+    +s 2 : inc dst+1
+    +s 1
++
+    +s 1 : rts
+
+; the +text at x/a and those after it, up to one at $ffxx
+print
+    +s 2 : sta ptr
+    +s 2 : stx ptr+1
+.text
+    +s 3 : jsr .get
+    +s 2 : sta dst
+    +s 3 : jsr .get
+    +s 2 : sta dst+1
+    +s 2 : cmp #$ff
+    +s 2 : beq .printed
+    +s 1
+-
+    +s 3 : jsr .get
+    +s 2 : cmp #$ff
+    +s 2 : beq .text
+    +s 2 : sta (dst), y
+    +s 2 : inc dst
+    +s 2 : bne -
+    +s 2 : inc dst+1
+    +s 2 : bne -
+.printed
+    +s 1 : rts
+; the next byte, over the fragile ones; y = 0
+.get
+    +s 2 : ldy #0
+    +s 2 : lda ptr
+    +s 2 : and #7
+    +s 2 : cmp #FRAGILE
+    +s 2 : bne +
+    +s 2 : inc ptr
+    +s 2 : bne +
+    +s 2 : inc ptr+1
+    +s 1
++
+    +s 2 : lda (ptr), y
+    +s 2 : inc ptr
+    +s 2 : bne +
+    +s 2 : inc ptr+1
+    +s 1
++
+    +s 2 : cmp #0               ; the flags are the caller's to look at
+    +s 1 : rts
+
+texts
+    +text 0, 0, "VSP BUG TEST (PAL)"
+    +text 2, 0, "VSPS DONE:       00000000"
+    +text 3, 0, "BYTES CHANGED:       0000"
+    +raw $ff
+    +raw $ff
+text_good
+    +text 5, 0, "NO ERROR SO FAR. LEAVE IT ON TO WARM UP,"
+    +text 6, 0, "THEN SWITCH IT OFF AND ON AND TRY AGAIN."
+    +raw $ff
+    +raw $ff
+text_bad
+    +text 4, 0, "FIRST: $     WAS $   NOW $  "
+    +text 5, 0, "THIS C64 HAS THE VSP BUG.               "
+    +text 6, 0, "SWITCHING IT OFF AND ON MAY HELP."
+    +raw $ff
+    +raw $ff
+text_ram
+    +text 4, 0, "FIRST: $     WAS $   NOW $  "
+    +text 5, 0, "NOT ONLY THE VSP BUG: IS THE RAM BROKEN?"
+    +raw $ff
+    +raw $ff
+!align 255, 0, NOP_OPCODE
+program_end
