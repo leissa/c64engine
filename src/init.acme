@@ -163,12 +163,22 @@
 ;   setup raster irq
 ;-------------------------------------------------------------------------------
 
-    ; ack all interrupts which might have happend
-    +set $ff, VIC_IRQ_STATUS
-
     +set16 IRQ, VECTOR_IRQ
     +set_raster_line_9 LINE_0
     +set 1, VIC_IRQ_CTRL
+
+    ; Ack and cli only once the beam is just past LINE_0.
+    ; A compare that matches while $d012/$d011 are being written latches at once, mid-line, and the IRQ entry then
+    ; reads LINE_0+1 and jams; how often depends on where in the frame start-up ends, about 1 boot in 100 under VICE.
+    ; From here the first IRQ is a whole frame away and arrives on LINE_0 like every other.
+-
+    lda VIC_RASTER
+    cmp #LINE_0+1
+    bne -
+    bit VIC_CTRL_Y                          ; line LINE_0+1+256 has the same low byte
+    bmi -
+    ; ack all interrupts which might have happend
+    +set $ff, VIC_IRQ_STATUS
     ; enable IRQs
     cli
 

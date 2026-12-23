@@ -723,6 +723,16 @@ command-line switch is parsed, so every script that starts VICE creates it first
 either way** — a run to `-limitcycles` exits 1 just like a crash — so the scripts treat the exit screenshot as the
 proof that a run happened: a jam check alone passes every threshold of `make budget` when VICE never starts, which is
 how CI first reported 24 lines of headroom.
+**VICE builds with `-march=native` unless configured `--disable-arch`**, and the cached build is restored onto
+whichever CPU the next runner has: one built on a newer CPU dies with `Illegal instruction` before writing a single log
+line, so every threshold of `make budget` reads "error". `ci-deps.sh` passes `--disable-arch` for that reason.
+
+**A CI-only jam may be VICE's random seed, not the runner.** Each run logs `Main: random seed was: 0x…`, and
+`-seed <value>` replays it exactly, so take the seed from the failing log before believing a jam can't be reproduced.
+That is how a start-up race in arming the first raster IRQ was found: about one boot in a hundred jammed at the
+`LINE_0` check, at every autopilot stop alike. When grepping those logs by hand, grep `Main CPU: JAM`: a bare `JAM`
+also matches the `JAMAction=5` line of the resource dump.
+
 `https://github.com/martinpiper/ACME` looks like a git mirror and is not one: it is a diverged fork with Python
 scripting.
 

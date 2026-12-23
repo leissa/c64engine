@@ -39,7 +39,9 @@ curl -sSfL -o "$WORK/vice.tar.gz" \
 echo "$VICE_SHA256  $WORK/vice.tar.gz" | sha256sum -c -
 tar -xzf "$WORK/vice.tar.gz" -C "$WORK"
 cd "$WORK/vice-$VICE_VERSION"
-./configure --prefix="$PREFIX" --enable-headlessui --disable-html-docs --disable-pdf-docs \
+# --disable-arch: VICE defaults to -march=native, and the build is cached and restored onto whatever CPU the next
+# runner has -- one without the build machine's extensions dies on start-up with SIGILL.
+./configure --prefix="$PREFIX" --enable-headlessui --disable-arch --disable-html-docs --disable-pdf-docs \
             --without-alsa --without-pulse --without-libcurl --disable-realdevice > "$WORK/vice-configure.log" 2>&1 || {
     tail -30 "$WORK/vice-configure.log"; exit 1; }
 # the whole tree: 'make x64sc' alone links before one of its libraries is built
