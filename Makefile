@@ -25,6 +25,16 @@ REGRESS   ?= tools/regress.sh
 X64SC     ?= x64sc
 REGRESS_OUT ?= regress
 
+# The other checks, see 'make test' and the targets below it.
+BUDGET      ?= tools/budget.sh
+BUDGET_OUT  ?= budget
+DIFFTEST    ?= tools/difftest.sh
+DIFFTEST_OUT ?= difftest
+DIFF_REF    ?= HEAD
+CARTBOOT    ?= tools/cartboot.py
+AREA        ?= demo
+AREA_BINS   := map.bin colors.bin screen.bin pixels.bin
+
 # EAPI is not redistributed here.
 # Fetch its sources at a pinned revision and assemble them with the acme we already depend on.
 # Section references are to the EasyFlash Programmer's Guide;
@@ -64,7 +74,7 @@ Q ?= @
 # make would treat it as up to date
 .DELETE_ON_ERROR:
 
-.PHONY: all clean distclean run run-dev dev regress
+.PHONY: all clean distclean run run-dev dev regress test check-assets cartboot budget difftest
 
 all: $(CRT)
 
@@ -104,10 +114,40 @@ regress:
 	@echo '===> REGRESS'
 	$(Q)X64SC='$(X64SC)' ACME_BIN='$(ACME)' $(REGRESS) $(REGRESS_OUT) $(REGRESS_REF)
 
+# What CI runs, and what to run before a commit: about half a minute.
+# budget and difftest are the slow, thorough ones; run them after touching the copy, scroll or raster code.
+test: check-assets cartboot regress
+
+# The checked-in .bin files must be exactly what the editor exports from assets/, or an edit to one of the two has
+# not reached the other; c64area check validates every tileset and area on top.
+check-assets:
+	@echo '===> CHECK assets'
+	$(Q)$(PYTHON) tools/c64area.py check
+	$(Q)tmp=$$(mktemp -d) && $(PYTHON) tools/c64area.py export -o $$tmp $(AREA) > /dev/null && \
+	    for f in $(AREA_BINS); do cmp $$tmp/$$f $$f || { echo "$$f is not the export of $(AREA)"; rm -rf $$tmp; exit 1; }; done; \
+	    rm -rf $$tmp
+
+# The cartridge boots under x64, the emulator that shows boot-state bugs; see tools/cartboot.py.
+cartboot: $(CRT)
+	@echo '===> CARTBOOT $<'
+	$(Q)$(PYTHON) $(CARTBOOT) --x64 $(X64) $(CRT)
+
+# The raster line the worst frame finishes on, over all four diagonals; fails past the overrun limit.
+# A couple of minutes on a few cores: it runs one emulator per threshold.  See tools/budget.sh.
+budget:
+	@echo '===> BUDGET'
+	$(Q)X64SC='$(X64SC)' ACME_BIN='$(ACME)' $(BUDGET) $(BUDGET_OUT)
+
+# Rendering after long diagonal runs, against another tree or revision:
+#   make difftest DIFF_REF=HEAD~3
+difftest:
+	@echo '===> DIFFTEST against $(DIFF_REF)'
+	$(Q)X64SC='$(X64SC)' ACME_BIN='$(ACME)' $(DIFFTEST) $(DIFF_REF) $(DIFFTEST_OUT)
+
 clean:
 	@echo '===> CLEAN'
 	$(Q)rm -f $(CRT) $(ENGINE_OBJ) $(DEV_CRT) $(DEV_OBJ) $(EFBOOT_BIN) $(OUT).prg labels.l $(VICE_LABELS)
-	$(Q)rm -rf $(REGRESS_OUT)
+	$(Q)rm -rf $(REGRESS_OUT) $(BUDGET_OUT) $(DIFFTEST_OUT)
 
 distclean: clean
 	@echo '===> DISTCLEAN'

@@ -679,7 +679,11 @@ last_irq
     bne +
     lda VIC_RASTER
     bmi +
+!ifdef OVERRUN_LIMIT {
+    cmp #OVERRUN_LIMIT ; tools/budget.sh moves the limit to measure how much of the budget is left
+} else {
     cmp #LINE_0-1 ; ok if VIC_RASTER < LINE_0-1
+}
     bcc +
     jam ; if there is too little time, stop execution
 +

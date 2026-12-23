@@ -10,7 +10,7 @@ Dependencies:
 
 - [acme](https://sourceforge.net/projects/acme-crossass/)
 - python3 and wget
-- [VICE](https://vice-emu.sourceforge.io/) for `make run` (`x64`) and `make regress` (`x64sc`)
+- [VICE](https://vice-emu.sourceforge.io/) for `make run` (`x64`) and the tests (`x64` and `x64sc`)
 
 The tools in `tools/` that edit and convert tile data also want numpy and Pillow, and `tools/editor.py` PySide6;
 the build itself does not.
@@ -161,7 +161,10 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
 ```bash
 make dev        # engine-dev.crt with -DDEVELOP=1 -DDEBUG=1: border timing bands, raster-overrun check
 make run-dev    # ... and run it
+make test       # what CI runs: assets match their export, the cartridge boots, make regress
 make regress    # headless VICE run of a scripted joystick pattern; fails on a blown raster budget
+make budget     # the raster line the worst frame ends on, over all four diagonals
+make difftest   # rendering after long diagonal runs against another revision, DIFF_REF=HEAD by default
 ```
 
 The development cartridge is built and booted exactly like the release one, so it exercises the boot stub too.

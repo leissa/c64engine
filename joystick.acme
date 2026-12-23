@@ -36,26 +36,63 @@
 +
 }
 
-JOYSTICK !zone {
-!ifdef AUTOPILOT {
-    ; -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n replaces the stick with the scripted pattern in
-    ; AUTOPILOT_TBL for n frames and then freezes this routine completely: no scroll,
-    ; no colour cycling.  The screen goes static, which is what makes a headless
-    ; VICE run reproducible -- an exit screenshot taken while the engine is still
-    ; animating depends on the exact cycle the emulator is stopped on and is not
-    ; comparable between runs.  See tools/regress.sh.
-AUTOPILOT_IDX = *+1
-    ldx #0
-    cpx #AUTOPILOT_FRAMES
-    bcc .autopilot_go
-    ; freeze the sprite flicker phase as well, or a clustered layout keeps
-    ; changing which sprites are shown and the screenshot stops being repeatable
+; -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n replaces the stick with a scripted one for n frames and then freezes this routine
+; completely: no scroll, no colour cycling.
+; The screen goes static, which is what makes a headless VICE run reproducible -- an exit screenshot taken while the
+; engine is still animating depends on the exact cycle the emulator is stopped on and is not comparable between runs.
+; See tools/regress.sh.
+; The freeze stops the sprite flicker phase as well, or a clustered layout keeps changing which sprites are shown and
+; the screenshot stops being repeatable.
+!macro autopilot_freeze {
     lda #1
     sta AUTOPILOT_FROZEN
 !ifdef HIDDEN_PROBE {
     jmp hidden_probe
 }
     rts
+}
+
+JOYSTICK !zone {
+!ifdef STICK_DIAGONALS {
+    ; -DSTICK_DIAGONALS=1 replaces the stick with the harshest workload for the copy loop: it cycles down+right,
+    ; up+left, up+right and down+left, 128 frames each, picked by bits 7-8 of a 16 bit frame count.
+    ; Each diagonal is long enough to drive the camera into its clamps, so all four corners of the area are reached.
+    ; See tools/budget.sh, and tools/difftest.sh, which adds -DAUTOPILOT to freeze it after n frames.
+.frame_lo = *+1
+    ldx #0
+.frame_hi = *+1
+    ldy #0
+!ifdef AUTOPILOT {
+    cpy #>AUTOPILOT_FRAMES
+    bne .go
+    cpx #<AUTOPILOT_FRAMES
+    bcc .go
+    +autopilot_freeze
+.go
+}
+    inx
+    stx .frame_lo
+    bne +
+    iny
+    sty .frame_hi
++
+    txa
+    asl
+    tya
+    rol
+    and #3
+    tax
+    lda .diagonals, x
+    ldx CURRENT_SPRITE
+    inc SPRITE_COLOR_A, x
+} else {
+!ifdef AUTOPILOT {
+    ; the scripted pattern in AUTOPILOT_TBL
+AUTOPILOT_IDX = *+1
+    ldx #0
+    cpx #AUTOPILOT_FRAMES
+    bcc .autopilot_go
+    +autopilot_freeze
 .autopilot_go
     inc AUTOPILOT_IDX
     lda AUTOPILOT_TBL, x         ; a = stick state; the ldx/inc below leave it alone
@@ -66,6 +103,7 @@ AUTOPILOT_IDX = *+1
     inc SPRITE_COLOR_A, x
 
     lda CIA1_DATA_PORT_A
+}
 }
     asl
     asl
@@ -131,6 +169,11 @@ AUTOPILOT_IDX = *+1
 
 .exit
     rts
+
+!ifdef STICK_DIAGONALS {
+.diagonals
+    !by %11110101, %11111010, %11110110, %11111001 ; joystick bits, active low: 0=up 1=down 2=left 3=right
+}
 }
 
 CURRENT_SPRITE
@@ -179,7 +222,9 @@ AUTOPILOT_UL   = %11111010
     !for .i, 0, 31 { !by AUTOPILOT_NONE }
 }
 
+!ifndef STICK_DIAGONALS {
 !if AUTOPILOT_FRAMES > 256 {
     !error "AUTOPILOT_FRAMES (", AUTOPILOT_FRAMES, ") exceeds the ", 256, " entry AUTOPILOT_TBL"
+}
 }
 }

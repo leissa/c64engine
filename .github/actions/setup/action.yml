@@ -1,0 +1,42 @@
+name: Set up the build tools
+description: >
+  ACME r446 and a headless VICE 3.10, built by tools/ci-deps.sh and cached on that script's hash,
+  plus config.default pointing at them.
+
+runs:
+  using: composite
+  steps:
+    # The -dev packages are needed at runtime too: VICE's configure links whatever optional libraries it finds, so a
+    # cached build only runs where the same ones are installed.
+    - name: Install packages
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends \
+          build-essential subversion curl pkg-config libpng-dev zlib1g-dev xa65 flex bison texinfo dos2unix \
+          python3-numpy python3-pil
+
+    # VICE bakes its install prefix into the binary to find its ROMs, so the path must be the same in every job.
+    - name: Restore tools
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ~/c64tools
+        key: c64tools-${{ runner.os }}-${{ hashFiles('tools/ci-deps.sh') }}
+
+    - name: Build tools
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: tools/ci-deps.sh ~/c64tools
+
+    - name: Write config.default
+      shell: bash
+      run: |
+        cat > config.default <<EOF
+        ACME   := $HOME/c64tools/bin/acme
+        MKDIR  := mkdir
+        PYTHON := python3
+        WGET   := wget
+        X64    := $HOME/c64tools/bin/x64
+        X64SC  := $HOME/c64tools/bin/x64sc
+        EOF

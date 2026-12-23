@@ -11,8 +11,10 @@ sprites (two hardware sprites each, over 4 pairs) plus an 8-sprite panel row, st
 It ships as a 1 MiB EasyFlash cartridge.
 
 There is no linter and no unit-test framework.
-The one automated check is `make regress` (see _Testing_), which replays a scripted joystick pattern in a headless VICE
-and fails on a blown raster budget or, against a saved reference, on any rendering change.
+`make test` is the automated check, and what CI runs (see _Testing_): the assets match their export, the cartridge
+boots under `x64`, and `make regress` replays a scripted joystick pattern in a headless VICE and fails on a blown raster
+budget or, against a saved reference, on any rendering change.
+`make budget` and `make difftest` are the slow, thorough ones for the copy, scroll and raster code.
 
 ## Build
 
@@ -646,10 +648,31 @@ far as the `SPRITE_ZONES_MAX` check and then fails there — that is the asserti
 ## Testing
 
 ```bash
+make test                                 # check-assets + cartboot + regress, ~10 s; what CI runs
 make regress                              # -> regress/, fails on any jam
 cp -r regress regress-before              # capture a baseline before a refactor
 make regress REGRESS_REF=regress-before   # ... and diff rendering against it
+make budget                               # worst frame's raster line, all four diagonals; fails past 44
+make difftest DIFF_REF=HEAD               # rendering after long diagonal runs, against a revision or a tree
 ```
+
+- **`check-assets`**: `tools/c64area.py check`, and the checked-in `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin` are
+  byte for byte what exporting the `demo` area gives — so an edit to one side that never reached the other fails.
+- **`cartboot`**: `tools/cartboot.py` boots `engine.crt` under `x64` and checks the exit screenshot for the engine's
+  black border and a picture in the middle. `x64`, because it is the emulator that shows boot-state bugs (see
+  _Cartridge boot_).
+- **`budget`** and **`difftest`** are below, under _Measuring the off-screen budget_.
+
+**CI** (`.github/workflows/ci.yml`) runs `make` and `make test` on every push and PR, and `make budget` in a second job.
+On a PR it also compares `make regress` against the base branch, as a warning rather than a failure since a rendering
+change can be the point, and runs `make difftest` against it.
+Its tools are built from source by `tools/ci-deps.sh` and cached on that script's hash: ACME at SVN r446, which is
+the 0.97 "Zem" release this tree is written against (Ubuntu's is a 2021 snapshot), and VICE 3.10 with the headless UI
+(Ubuntu's 3.7.1 comes without ROMs). Two things about that build are verified, not assumed: r446 assembles
+`engine.obj` and `efboot.bin` byte-identical to the desktop `acme`, and **headless VICE writes byte-identical
+screenshots to the GTK one**, so reference images move freely between a desktop and CI.
+`https://github.com/martinpiper/ACME` looks like a git mirror and is not one: it is a diverged fork with Python
+scripting.
 
 `tools/regress.sh` builds `engine.acme` with `-DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n` at eight stop frames, runs each
 headless with `-jamaction 5` so a `jam` quits the emulator, and reports failures. `AUTOPILOT_TBL` (written by `+autopilot_table` in `joystick.acme`,
@@ -668,9 +691,12 @@ serialise — `COPY_TILES` finishes `COL_COPY` before touching `ROW_COPY`) is ab
 
 ### Measuring the off-screen budget
 
-`make regress` only tells you whether the budget was blown. To measure how much is left, temporarily parameterise the
-`-DDEVELOP` overrun check's `cmp #LINE_0-1`, force the stick (`sed` the `lda CIA1_DATA_PORT_A` in `joystick.acme`), and
-bisect the threshold over a long run: the lowest value that does _not_ jam is the raster line `last_irq` finishes on.
+`make regress` only tells you whether the budget was blown. **`make budget`** (`tools/budget.sh`) measures how much is
+left: it builds with `-DOVERRUN_LIMIT=t`, which moves the `-DDEVELOP` overrun check's threshold off `LINE_0-1`, and
+`-DSTICK_DIAGONALS`, which replaces the stick with the workload described below, for every `t` from 20 to 52, runs
+them all in parallel for 200M cycles each, and reports the lowest value that does _not_ jam: the raster line
+`last_irq` finishes on. About 40 seconds on 24 cores, a few minutes on CI's four. It also warns on a non-monotonic
+sweep (see _spurious jam_ below) and when the lowest threshold passes, because the answer may then be lower still.
 The limit is the check's own threshold, `LINE_0-1` = 44 (`LINE_0` = `FIRST_BADLINE-3` = 45): a reading of 44 just passes, 45
 and up jams the shipped `-DDEVELOP` build.
 
@@ -682,10 +708,7 @@ Two ways to get a confidently wrong answer here, both learned the hard way:
 - **A constant direction no longer works — the camera clamp stops it.**
   `lda #$f5` (down+right) runs into the bound after ~19 tiles and then scrolls nothing at all, so the rest of the run measures a static screen:
   a build whose real answer is 46 read as "finishes before line 5".
-  Alternate instead, e.g. `inc $3600` / `lda $3600` / `and #$40` to choose between `#$f5` (down+right) and `#$fa` (up+left) every 64 frames.
-  (`$3600`, not `$3400` as this recipe used to say: `$3400` is the map's guard band now.)
-  That is a sustained diagonal with a direction reversal thrown in, and it keeps copying forever inside the clamp.
-  Give the inserted code named labels rather than ACME's anonymous `+`/`-`, or it captures the surrounding branches.
+  Alternate instead: that is what `-DSTICK_DIAGONALS` does, and why its diagonals take turns.
 - **A jam does not suppress the exit screenshot**, so presence of the `.png` is not a pass.
   `tools/regress.sh` greps the run log for `Main CPU: JAM`, and anything bisecting the budget has to do the same.
   Detecting by screenshot makes every threshold "pass", so the bisect bottoms out at whatever floor it was given — which looks exactly like a build with enormous headroom.
@@ -725,15 +748,19 @@ hit: on one ordering the old build's worst frame ended one line inside the limit
 Measure with all four diagonals from now on — the two-diagonal readings in the table above are optimistic.
 
 The last three rows of the table are that workload: the stick cycles down+right, up+left, up+right, down+left, 128
-frames each (`$f5`, `$fa`, `$f6`, `$f9`, picked by bits 7-8 of a 16-bit frame counter at `$3600`), and each threshold
-runs for 200M cycles, about 10,000 frames. 100M cycles read 45 for the build that 200M read 46 for, so the worst frame
+frames each (`$f5`, `$fa`, `$f6`, `$f9`, picked by bits 7-8 of a 16-bit frame counter) — `-DSTICK_DIAGONALS` now,
+then a patch to the stick read — and each threshold runs for 200M cycles, about 10,000 frames. 100M cycles read 45 for the build that 200M read 46 for, so the worst frame
 is rare enough that the run length matters. All thresholds run in parallel in about 30 seconds, so there is no reason
 to bisect sequentially. The copy-loop optimisations brought the worst frame from 46 to **35**, nine lines of headroom against the limit of 44
 on every diagonal (the last reading confirmed at 400M cycles).
 
-`make regress` does not reach the copy's rare paths, so rendering was also checked differentially: both trees driven
-by that same four-diagonal stick for N frames and then frozen, for twenty values of N up to 5000, compared screenshot
-for screenshot. Build both *without* `-DDEVELOP` for that, or the old tree's overruns jam it. A `jam` planted in
+`make regress` does not reach the copy's rare paths, so rendering is also checked differentially: **`make difftest`**
+(`tools/difftest.sh`) drives this tree and a reference — a directory or a git revision — with that same four-diagonal
+stick for N frames, freezes both there with `-DAUTOPILOT` (which takes a 16-bit `AUTOPILOT_FRAMES` under
+`-DSTICK_DIAGONALS`), and compares the screenshots for twenty values of N up to 5000. Neither side is built with
+`-DDEVELOP`, or an old tree's overruns jam it, and a revision has to be one that already has `-DSTICK_DIAGONALS`.
+Twenty stops are a sample: a single changed map byte that is on screen at none of them passes, while any change to
+the copy logic shows. A `jam` planted in
 `.ring_wrap` confirmed the bitmap ring wrap is taken within the first ~1100 frames.
 
 Beware a **spurious jam**: one sweep of this reported line 40 for a build whose real worst case is 12, and a rerun of
