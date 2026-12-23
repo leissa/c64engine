@@ -8,6 +8,10 @@
 !source "src/lib/cia.acme"
 !source "src/lib/std.acme"
 
+; The colours and names that come with the exported art; emits no bytes either.
+!source "area.acme"
+!source "spr/hero.acme"
+
 !source "src/config.acme"
 !source "src/test/autopilot.acme"
 

@@ -6,7 +6,7 @@ It edits the engine's tilesets and areas, inside the constraints the C64 and the
   tools/tatort.py
 
 Everything it loads and saves is described in tools/c64area.py: tilesets in assets/tilesets/, areas in assets/areas/.
-Export (Ctrl+E) writes the current area into the four .bin files the build reads.
+Export (Ctrl+E) writes the current area into the four .bin files the build reads, and its %00 into area.acme.
 
 What it enforces rather than leaves to the build:
 
@@ -72,7 +72,7 @@ def tiles_rgb(ts):
 class Project:
     def __init__(self):
         eng = ca.engine_constants()
-        self.phase, self.engine_bg, self.mismatches = eng["phase"], eng["background"], eng["mismatches"]
+        self.phase, self.mismatches = eng["phase"], eng["mismatches"]
         self.tilesets = {n: ca.Tileset.load(os.path.join(ca.TILESET_DIR, n + ".tileset"))
                          for n in ca.list_names(ca.TILESET_DIR, ".tileset")}
         self.areas = {n: ca.Area.load(os.path.join(ca.AREA_DIR, n + ".area"))
@@ -632,7 +632,7 @@ class Window(kit.EditorWindow):
         if not name:
             return
         bg, ok = QInputDialog.getItem(self, "New tileset", "Background (%00):", gfx.COLOR_NAMES,
-                                      self.project.engine_bg or 0, False)
+                                      ca.engine_color("AREA_BACKGROUND") or 0, False)
         if not ok:
             return
         ts = ca.Tileset(name, gfx.COLOR_NAMES.index(bg))
@@ -665,23 +665,12 @@ class Window(kit.EditorWindow):
         if self.area is None:
             return
         ts = self.tileset
-        if self.project.engine_bg != ts.bg:
-            have = gfx.COLOR_NAMES[self.project.engine_bg] if self.project.engine_bg is not None else "?"
-            r = QMessageBox.question(self, "Export", f"src/config.acme has AREA_BACKGROUND = {have}, but tileset "
-                                     f"{ts.name} is drawn against {gfx.COLOR_NAMES[ts.bg]}.\n\n"
-                                     f"Set AREA_BACKGROUND to {gfx.COLOR_NAMES[ts.bg]}?",
-                                     QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
-            if r == QMessageBox.Cancel:
-                return
-            if r == QMessageBox.Yes:
-                ca.set_engine_color("AREA_BACKGROUND", ts.bg)
-                self.project.engine_bg = ts.bg
         try:
             warnings = ca.export(self.area, ts)
         except ca.FormatError as e:
             QMessageBox.warning(self, "Export", str(e))
             return
-        self.status(f"exported area {self.area.name} to map.bin, colors.bin, screen.bin, pixels.bin"
+        self.status(f"exported area {self.area.name} to map.bin, colors.bin, screen.bin, pixels.bin, area.acme"
                     + ("; " + "; ".join(warnings) if warnings else ""))
 
 

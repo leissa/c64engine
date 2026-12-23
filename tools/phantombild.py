@@ -6,7 +6,7 @@ It edits the engine's world sprites: a multicolour sprite with a hires overlay i
   tools/phantombild.py
 
 The sets it loads and saves are assets/sprites/<name>.sprites, described in tools/c64sprite.py.
-Export (Ctrl+E) writes the current set to spr/<name>.raw, which is what the build reads.
+Export (Ctrl+E) writes the current set to spr/<name>.raw and its colours to spr/<name>.acme, which the build reads.
 
 There is no layer to switch to: an ink belongs to one of the two halves, and painting with it touches only that half.
 
@@ -24,7 +24,7 @@ Sprite:      left paints the primary ink, right the secondary, Ctrl+click picks,
              View > Multicolour half (M) and Overlay (O) hide one half to work on the other.
 Sprites:     drag selects a rectangle, which is edited as one picture; Ctrl+drag moves it.
              Ctrl+C / Ctrl+V copy and paste, colours included.  Right click for rename and clear.
-             A slot's number is its place in the export: slot n is SPRITE_FRAMES_BASE + 2n in SPRITE_FRAME.
+             The engine's source knows a sprite by its name, or by its slot number if it has none: HERO_WALK_FRAME.
 Transform:   flips, shifts and rotates every selected sprite on its own.
              A sprite is 24x21, so a quarter turn cuts off what lies outside the middle 21 columns.
              Rotate by angle (R) shows the result while the angle is being set; turn the original once rather than
@@ -768,7 +768,7 @@ class Window(kit.EditorWindow):
                                    (s, "animations", dict(s.animations), moved),
                                    (self.animation, "frames", list(self.animation.frames),
                                     [perm[slot] for slot in self.animation.frames])])
-        self.status(f"moved {len(src)} sprite(s); SPRITE_FRAME in src/sprites.acme goes by slot")
+        self.status(f"moved {len(src)} sprite(s); named ones keep their name in the engine, others go by slot")
 
     def copy_sprites(self):
         s = self.sprites
@@ -833,23 +833,13 @@ class Window(kit.EditorWindow):
         s = self.sprites
         if s is None:
             return
-        wrong = cs.shared_mismatches(s)
-        if wrong:
-            r = QMessageBox.question(self, "Export", "\n".join(cs.describe_mismatch(s, *m) for m in wrong)
-                                     + "\n\nSet src/config.acme to the set's colours?",
-                                     QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
-            if r == QMessageBox.Cancel:
-                return
-            if r == QMessageBox.Yes:
-                for constant, _, want in wrong:
-                    ca.set_engine_color(constant, want)
         try:
-            path, warnings = cs.export(s)
+            paths = cs.export(s)
         except (ca.FormatError, OSError) as e:
             QMessageBox.warning(self, "Export", str(e))
             return
-        self.status(f"exported {s.count()} sprite(s) to {os.path.relpath(path, ca.ROOT)}"
-                    + ("; " + "; ".join(warnings) if warnings else ""))
+        self.status(f"exported {s.count()} sprite(s) to "
+                    + ", ".join(os.path.relpath(p, ca.ROOT) for p in paths))
 
 
 if __name__ == "__main__":

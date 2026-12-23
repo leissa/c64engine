@@ -168,8 +168,8 @@ def write_planes(path, values, planes):
         f.write(out)
 
 
-def write_tileset(outdir, pixels, screen, color):
-    """Write the three tileset files the engine !bin's, in the plane-major order it reads them."""
+def write_tileset(outdir, pixels, screen, color, bg):
+    """Write a tileset the way the engine takes it: three plane-major files to !bin, and area.acme with its %00."""
     import os
     os.makedirs(outdir, exist_ok=True)
     # pixels.bin is char*8*TILES + row*TILES + tile, so the plane index is char*8 + row -- which is what a plain
@@ -177,6 +177,11 @@ def write_tileset(outdir, pixels, screen, color):
     write_planes(os.path.join(outdir, "pixels.bin"), pixels.reshape(len(pixels), -1), TILE_CHARS * ROWS_PER_CHAR)
     write_planes(os.path.join(outdir, "screen.bin"), screen, TILE_CHARS)
     write_planes(os.path.join(outdir, "colors.bin"), color, TILE_CHARS)
+    with open(os.path.join(outdir, "area.acme"), "w") as f:
+        f.write("; Generated with map.bin and the tileset's three .bin files: "
+                "edit the area in tools/tatort.py and export it.\n"
+                "; The shared %00 the tileset is drawn against.\n"
+                f"AREA_BACKGROUND = {COLOR_NAMES[bg]}\n")
 
 
 # -------------------------------------------------------------------------------------------------------------

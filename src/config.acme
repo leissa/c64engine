@@ -1,7 +1,7 @@
 ; The engine's tunables, everything derived from them, and the assertions that tie them together.
 ; Emits no bytes: engine.acme sources it before any code, so every module sees these as constants.
-; tools/c64area.py and tools/ringcheck.py read RING_PHASE, AREA_BACKGROUND and the tile geometry out of this file,
-; tools/c64sprite.py SPRITE_MULTICOLOR_01 and _11.
+; tools/c64area.py and tools/ringcheck.py read RING_PHASE and the tile geometry out of this file.
+; The colours that belong to the art are not here: area.acme and spr/hero.acme bring them, exported with it.
 
 !ifdef DEBUG {
     CTRL_X         = %00011000 ; 40 cols
@@ -46,7 +46,7 @@ MAP_PAGES = AREA_COLS*AREA_ROWS/256
 
 ; Where the map cursor starts, in tiles into the map, plus the sub-tile offset the copy
 ; starts on; init_screen then scrolls left by a screen while filling it -- which is what
-; CAMERA_*_INIT records.
+; CAMERA_*_INIT_PX records.
 MAP_INIT_COL  = 27
 MAP_INIT_ROW  = 2
 MAP_INIT      = MAP_INIT_ROW*AREA_COLS + MAP_INIT_COL
@@ -88,27 +88,35 @@ HARD_X_INIT = SCREEN_COLS*HARD_Y_INIT - RING_INIT
     !error "RING_PHASE (", RING_PHASE, ") wants HARD_X/HARD_Y to start at ", HARD_X_INIT, "/", HARD_Y_INIT, ", outside 0..", SCREEN_COLS-1, " and 0..", SCREEN_ROWS
 }
 
-; The camera is the map pixel at the top left of what is visible, so the whole area is visible and nothing outside it
+; The camera is the map position at the top left of what is visible, so the whole area is visible and nothing outside it
 ; is: it runs from 0 to the map's size less the visible picture's.
 ; The visible picture is smaller than the screen matrix -- the AGSP band covers its top, 38 column mode its sides, and
 ; the last rows fall past the bottom border -- so the copies fill screen cells around it that are never displayed.
 ; At the clamps those cells read past the map's edge, which TILE_MAP_GUARD makes harmless.
-; VISIBLE_W/H are measured, not derived: see "The camera" in CLAUDE.md.
+; VISIBLE_W/H are measured, not derived, and in pixels: see "The camera" in CLAUDE.md.
 VISIBLE_W    = 304
 VISIBLE_H    = 165
-CAMERA_X_MAX = AREA_COLS*TILE_COLS*8 - VISIBLE_W
-CAMERA_Y_MAX = AREA_ROWS*TILE_ROWS*8 - VISIBLE_H
 
-; Where init_screen leaves the camera.  It starts at MAP_INIT_COL/MAP_INIT_ROW and scrolls left by a screen
+; Where init_screen leaves the camera, in pixels.  It starts at MAP_INIT_COL/MAP_INIT_ROW and scrolls left by a screen
 ; (8*SCREEN_COLS = 320 pixels = 13 1/3 tiles), which lands it here.  Not derived from MAP_INIT: the sub-tile offsets
 ; TILE_COL/TILE_ROW come into it too, so this is measured, and it is what calibrates the camera against the picture.
-CAMERA_X_INIT = 351
-CAMERA_Y_INIT = 49
+CAMERA_X_INIT_PX = 351
+CAMERA_Y_INIT_PX = 49
 
-; The clamp only ever steps by SCROLL_SPEED from here, so at speed 2 the camera keeps CAMERA_*_INIT's parity.
-; +scroll_towards_max in scroll.acme stops a step short of a bound rather than past it, so a bound of the other parity costs one pixel of
-; map at that edge and never shows one pixel outside it.
+; CAMERA_X/CAMERA_Y count in units of SCROLL_SPEED = 2 pixels, the only step the camera ever takes, so a byte holds each.
+; What the units leave out is the pixel the start position is odd by, and it never changes: the map pixel at the top left
+; is 2*CAMERA_X + CAMERA_X_ODD.  A bound of the other parity therefore costs one pixel of map at that edge, and never
+; shows one outside it.
+CAMERA_X_ODD  = CAMERA_X_INIT_PX % SCROLL_SPEED
+CAMERA_Y_ODD  = CAMERA_Y_INIT_PX % SCROLL_SPEED
+CAMERA_X_INIT = CAMERA_X_INIT_PX / SCROLL_SPEED
+CAMERA_Y_INIT = CAMERA_Y_INIT_PX / SCROLL_SPEED
+CAMERA_X_MAX  = (AREA_COLS*TILE_COLS*8 - VISIBLE_W - CAMERA_X_ODD) / SCROLL_SPEED      ; 231
+CAMERA_Y_MAX  = (AREA_ROWS*TILE_ROWS*8 - VISIBLE_H - CAMERA_Y_ODD) / SCROLL_SPEED      ; 173
 
+!if CAMERA_X_MAX > 255 or CAMERA_Y_MAX > 255 {
+    !error "the camera's bounds (", CAMERA_X_MAX, ",", CAMERA_Y_MAX, ") do not fit the byte each axis has"
+}
 !if CAMERA_X_INIT > CAMERA_X_MAX {
     !error "CAMERA_X_INIT (", CAMERA_X_INIT, ") starts outside CAMERA_X_MAX (", CAMERA_X_MAX, ")"
 }
@@ -141,10 +149,6 @@ SPRITES       = 16 ; world sprites; must be SPRITE_SLOTS * 4, see SPRITE_ZONES_M
 PANEL_SPRITES = 8  ; one per hardware sprite, so all of them
 SPRITE_SLOTS  = 4  ; hardware sprite pairs available to the multiplexer
 SPRITE_HEIGHT = 21 ; raster lines a sprite covers; a slot is busy this long
-; The two multicolour sprite colours every sprite shares; its own one, %10, is SPRITE_COLOR_A.
-; The sprite sets in assets/sprites/ are drawn against these; export checks the two agree.
-SPRITE_MULTICOLOR_01 = BROWN
-SPRITE_MULTICOLOR_11 = GREY
 AGSP_END = 75 ; last line of the 25 line AGSP region; measured, see CLAUDE.md
 
 ; The panel row fills the visible part of the FLD/crunch band exactly, and there is only one y
@@ -182,15 +186,13 @@ SPRITES_MAX_Y    = 229 ; multiplexer gives up past this line
 ; Changing it means re-striding all three files, which the size assertions in engine.acme will catch you forgetting.
 TILES            = 128
 
-; The shared %00, and a property of the area rather than of the engine.  It wants to be the colour the area is mostly
-; made of, not black, for two reasons that both come from a char cell having only three colours of its own:
+; AREA_BACKGROUND, the shared %00, is a property of the area and comes with it, in area.acme.
+; It wants to be the colour the area is mostly made of, not black, for two reasons that both come from a char cell having only three colours of its own:
 ;   - a tile using nothing but %00 and %11 cannot be spoiled by the sprite pointers in the screen ring, and a flat
 ;     field-plus-outline tile is exactly that.  Black as %00 makes that pairing black-plus-one, which is no use on
 ;     grass, so the immunity goes unused; the field colour makes it the normal case.
 ;   - two terrains can meet inside one cell.  Grass costing two colours and dirt two is four, and no transition
 ;     between them is drawable at all; with the field colour free, it is three.
-; See assets/tilesets/forest.tileset, which is drawn against this; export checks the two agree.
-AREA_BACKGROUND  = GREEN
 
 ; copy_tile_char reads one byte per plane with abs,x and x is the tile index, so a plane that straddles a page boundary
 ; costs an extra cycle on every read past the boundary -- ten such reads per char.

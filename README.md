@@ -102,10 +102,10 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
     index lives at `TILE_MAP + row*AREA_COLS + col`.
     The camera is clamped to it, so the scroll stops at the edges, and every pixel of the area can be shown.
 
-  These four files *are* the area, checked in as built.
+  These four files *are* the area, checked in as built, together with `area.acme`, which carries its background color.
   They are exported from the `demo` area in `assets/areas/` and the `forest` tileset in `assets/tilesets/`, which
   `tools/tatort.py` edits; `tools/sheet2tiles.py` and `tools/mktiles.py` get a tile sheet or `.tiles` source into it.
-  Edit the area rather than the `.bin` files, which the next export overwrites: export with the editor's Ctrl+E or
+  Edit the area rather than the exported files, which the next export overwrites: export with the editor's Ctrl+E or
   `tools/c64area.py export demo`, and `tools/c64area.py check` validates every tileset and area.
   The tileset is per area rather than global, which is why its indices are dense: the `forest` tileset fills 112 of the
   `TILES` = 128 slots, of which the demo map uses 74, and a tileset per area costs nothing on a 1 MiB cartridge.
@@ -127,7 +127,7 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
 
     Upper 4 bits are ignored, lower 4 bits are the color for `%11`.
 
-  Color `%00` (the shared background color) is `AREA_BACKGROUND` in `src/config.acme`, green for the demo area.
+  Color `%00` (the shared background color) is `AREA_BACKGROUND` in `area.acme`, which the export writes from the tileset; green for the demo area.
   It wants to be the color the area is mostly made of, because that leaves each cell's three own colors for detail.
   If you are generating your own tile data, it is advised to give priority to color number `%11`.
   In this way it is possible to reduce the problem of the sprite pointers overwriting the screen colors if certain

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile a .tiles text source into the three tileset files the engine !bin's, plus a sheet to look at.
+"""Compile a .tiles text source into the engine's tileset files, plus a sheet to look at.
 
 Scene images only suit field-like terrain.  Object-like biomes -- forest, village, castle -- are discrete things
 whose content is internal texture, and at 12x16 multicolor pixels that texture is noise; they have to be authored.
@@ -312,7 +312,7 @@ def compile_tiles(source):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("source", help="the .tiles file")
-    p.add_argument("-o", "--out", default=".", help="directory for colors/screen/pixels.bin")
+    p.add_argument("-o", "--out", default=".", help="directory for colors/screen/pixels.bin and area.acme")
     p.add_argument("--sheet", default=None, help="where to write the preview PNG; default alongside the source")
     p.add_argument("--zoom", type=int, default=2, help="preview magnification")
     p.add_argument("--palette", default="colodore", help="colodore, pepto, or a VICE .vpl path")
@@ -328,7 +328,7 @@ def main():
                 index[py + r, px + c] = (py + r) * SHEET_COLS + px + c
                 used += 1
 
-    gfx.write_tileset(a.out, sheet_pixels, sheet_screen, sheet_color)
+    gfx.write_tileset(a.out, sheet_pixels, sheet_screen, sheet_color, bg)
     sheet = a.sheet or os.path.splitext(a.source)[0] + "-sheet.png"
     gfx.render(index, sheet_pixels, sheet_screen, sheet_color, bg, zoom=a.zoom).save(sheet)
 
@@ -342,7 +342,7 @@ def main():
         base = py * SHEET_COLS + px
         shape = "" if b.w * b.h == 1 else f" + r*{SHEET_COLS}+c for {b.h}x{b.w}"
         print(f"  {b.kind:7} {b.name:<20} {b.w}x{b.h}  slot {base}{shape}")
-    print(f"{a.out}/: colors.bin, screen.bin, pixels.bin")
+    print(f"{a.out}/: colors.bin, screen.bin, pixels.bin, area.acme")
     print(f"{sheet}: the sheet, {SHEET_COLS} tiles across")
 
 

@@ -31,7 +31,7 @@ JOYSTICK !zone {
     bcs .l
 
     pha
-    +scroll_towards_max SCROLL_R, CAMERA_X_LO, CAMERA_X_HI, CAMERA_X_MAX
+    +scroll_towards_max SCROLL_R, CAMERA_X, CAMERA_X_MAX
     pla
 
     ldx CURRENT_SPRITE
@@ -42,7 +42,7 @@ JOYSTICK !zone {
     bcs .d
 
     pha
-    +scroll_towards_zero SCROLL_L, CAMERA_X_LO, CAMERA_X_HI
+    +scroll_towards_zero SCROLL_L, CAMERA_X
     pla
 
     ldx CURRENT_SPRITE
@@ -53,7 +53,7 @@ JOYSTICK !zone {
     bcs .u
 
     pha
-    +scroll_towards_max SCROLL_D, CAMERA_Y_LO, CAMERA_Y_HI, CAMERA_Y_MAX
+    +scroll_towards_max SCROLL_D, CAMERA_Y, CAMERA_Y_MAX
     pla
 
     ldx CURRENT_SPRITE
@@ -66,7 +66,7 @@ JOYSTICK !zone {
     asl
     bcs .exit
 
-    +scroll_towards_zero SCROLL_U, CAMERA_Y_LO, CAMERA_Y_HI
+    +scroll_towards_zero SCROLL_U, CAMERA_Y
 
     ldx CURRENT_SPRITE
     ldy SPRITE_Y, x

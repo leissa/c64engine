@@ -153,11 +153,11 @@
     jsr init_screen
 
     ; init_screen is what establishes where the camera ends up: it scrolls left by
-    ; a full screen while filling it, so the window lands CAMERA_*_INIT into the area.
+    ; a full screen while filling it, so the window lands CAMERA_*_INIT_PX into the area.
     ; Measured by walking to each bound and checking the area's edge is reached
     ; exactly -- see tools/camcheck.py and "The camera" in CLAUDE.md.
-    +set16 CAMERA_X_INIT, CAMERA_X_LO
-    +set16 CAMERA_Y_INIT, CAMERA_Y_LO
+    +set CAMERA_X_INIT, CAMERA_X
+    +set CAMERA_Y_INIT, CAMERA_Y
 
 ;-------------------------------------------------------------------------------
 ;   setup raster irq

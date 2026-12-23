@@ -14,11 +14,12 @@ An area is `assets/areas/<name>.map`, the 1024 bytes of map.bin as they stand, p
 tileset.
 The map bytes are slots, so they are only meaningful against that one tileset.
 
-The engine still loads exactly one area from the repo root, so `export` is how an area gets into the build:
+The engine still loads exactly one area from the repo root, so `export` is how an area gets into the build.
+Besides the .bin files it writes area.acme, which src/engine.acme sources: the tileset's %00 as AREA_BACKGROUND.
 
   tools/c64area.py import-tiles assets/tiles/forest.tiles --name forest   # a .tiles source becomes a tileset
   tools/c64area.py import-map map.bin --name demo --tileset forest        # a map.bin becomes an area
-  tools/c64area.py export demo                                            # the area -> map/colors/screen/pixels.bin
+  tools/c64area.py export demo                                            # the area -> *.bin and area.acme
   tools/c64area.py check                                                  # every tileset and area, constraints only
 """
 import argparse
@@ -54,7 +55,7 @@ class FormatError(Exception):
 
 
 # -------------------------------------------------------------------------------------------------------------
-# src/config.acme
+# the engine's sources
 # -------------------------------------------------------------------------------------------------------------
 
 def _constant(text, name):
@@ -63,35 +64,31 @@ def _constant(text, name):
 
 
 def engine_constants(root=ROOT):
-    """RING_PHASE and AREA_BACKGROUND from src/config.acme, plus every disagreement with the sizes the tools assume."""
+    """RING_PHASE from src/config.acme, plus every disagreement with the sizes the tools assume."""
     text = open(os.path.join(root, "src", "config.acme")).read()
     phase = int(_constant(text, "RING_PHASE"), 0)
-    bg = engine_color("AREA_BACKGROUND", root)
     mismatches = []
     for name, want in (("TILES", TILES), ("AREA_COLS", AREA_COLS), ("TILE_COLS", TILE_COLS),
                        ("TILE_ROWS", TILE_ROWS)):
         got = _constant(text, name)
         if got is not None and got.isdigit() and int(got) != want:
             mismatches.append(f"{name} is {got} in src/config.acme, the tools assume {want}")
-    return {"phase": phase, "background": bg, "mismatches": mismatches}
+    return {"phase": phase, "mismatches": mismatches}
 
 
 def engine_color(name, root=ROOT):
-    """The VIC colour src/config.acme gives the constant `name`, or None if it is not one of the sixteen names."""
-    value = _constant(open(os.path.join(root, "src", "config.acme")).read(), name)
-    return gfx.COLOR_NAMES.index(value) if value in gfx.COLOR_NAMES else None
+    """The VIC colour the constant `name` has in the build, from whichever file src/engine.acme sources; or None.
 
-
-def set_engine_color(name, color, root=ROOT):
-    """Rewrite the colour constant `name` in src/config.acme, keeping the line's alignment and comment."""
-    path = os.path.join(root, "src", "config.acme")
-    text = open(path).read()
-    new, n = re.subn(rf"^({name}\s*=\s*)\S+", lambda m: m.group(1) + gfx.COLOR_NAMES[color], text, count=1,
-                     flags=re.M)
-    if n != 1:
-        raise FormatError(f"src/config.acme has no {name} line")
-    with open(path, "w") as f:
-        f.write(new)
+    The colours come out of exports, area.acme and spr/<set>.acme, so this is what is in the build now, not what an
+    open tileset or sprite set says.
+    """
+    main = open(os.path.join(root, "src", "engine.acme")).read()
+    for path in re.findall(r'^\s*!source\s+"([^"]+)"', main, re.M):
+        path = os.path.join(root, path)
+        value = _constant(open(path).read(), name) if os.path.exists(path) else None
+        if value in gfx.COLOR_NAMES:
+            return gfx.COLOR_NAMES.index(value)
+    return None
 
 
 # -------------------------------------------------------------------------------------------------------------
@@ -372,18 +369,11 @@ def import_bins(directory, name, bg):
 
 
 def export(area, tileset, root=ROOT):
-    """Write the area and its tileset as the four files the build !bin's.  Returns warnings, does not refuse."""
+    """Write the area and its tileset as the files the build takes.  Returns warnings, does not refuse."""
     pixels, screen, color, _ = tileset.encode()
-    gfx.write_tileset(root, pixels, screen, color)
+    gfx.write_tileset(root, pixels, screen, color, tileset.bg)
     area.map.tofile(os.path.join(root, "map.bin"))
-    warnings = []
-    eng = engine_constants()        # the repo's, wherever the files went
-    if eng["background"] != tileset.bg:
-        have = gfx.COLOR_NAMES[eng["background"]] if eng["background"] is not None else "?"
-        warnings.append(f"src/config.acme has AREA_BACKGROUND = {have}, tileset {tileset.name} is drawn against "
-                        f"{gfx.COLOR_NAMES[tileset.bg]}")
-    warnings += eng["mismatches"]
-    return warnings
+    return engine_constants()["mismatches"]       # the repo's, wherever the files went
 
 
 # -------------------------------------------------------------------------------------------------------------
@@ -399,12 +389,12 @@ def main():
     s = sub.add_parser("import-bins", help="colors/screen/pixels.bin in a directory become a tileset")
     s.add_argument("directory")
     s.add_argument("--name", required=True)
-    s.add_argument("--bg", help="the %%00 the bins were drawn against; default AREA_BACKGROUND from src/config.acme")
+    s.add_argument("--bg", help="the %%00 the bins were drawn against; default the AREA_BACKGROUND in the build")
     s = sub.add_parser("import-map", help="a 1024 byte map.bin becomes assets/areas/<name>")
     s.add_argument("map")
     s.add_argument("--name", required=True)
     s.add_argument("--tileset", required=True)
-    s = sub.add_parser("export", help="write an area into map/colors/screen/pixels.bin")
+    s = sub.add_parser("export", help="write an area into map/colors/screen/pixels.bin and area.acme")
     s.add_argument("area")
     s.add_argument("-o", "--out", default=ROOT)
     sub.add_parser("check", help="load every tileset and area and report the sprite-pointer cells that blink")
@@ -416,7 +406,7 @@ def main():
             ts.save()
             print(f"{ts.path}: {sum(ts.used(s) for s in range(TILES))} tiles")
         elif a.cmd == "import-bins":
-            bg = gfx.COLOR_NAMES.index(a.bg) if a.bg else engine_constants()["background"]
+            bg = gfx.COLOR_NAMES.index(a.bg) if a.bg else engine_color("AREA_BACKGROUND")
             ts = import_bins(a.directory, a.name, bg)
             ts.save()
             print(f"{ts.path}: {sum(ts.used(s) for s in range(TILES))} tiles")
@@ -432,7 +422,7 @@ def main():
             ts = Tileset.load(os.path.join(TILESET_DIR, area.tileset + ".tileset"))
             for w in export(area, ts, a.out):
                 print("warning:", w)
-            print(f"{a.out}: map.bin, colors.bin, screen.bin, pixels.bin from area {area.name}")
+            print(f"{a.out}: map.bin, colors.bin, screen.bin, pixels.bin, area.acme from area {area.name}")
         elif a.cmd == "check":
             phase = engine_constants()["phase"]
             tilesets = {n: Tileset.load(os.path.join(TILESET_DIR, n + ".tileset"))

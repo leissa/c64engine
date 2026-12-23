@@ -63,11 +63,11 @@ one that `make` then considers up to date.
 `cartconv -c` validates the result).
 Tile data is `!bin`'d into the image at the `TILE_*` addresses, so there is no separate asset pipeline — adding a
 tile-data file means only picking an address in `lib/mem.acme` and a `!bin` in `engine.acme`.
-The area's four files — `map.bin` plus the `colors.bin`/`screen.bin`/`pixels.bin` tileset — are checked in as built, so
-there is nothing to run before a build.
+The area's files — `map.bin`, the `colors.bin`/`screen.bin`/`pixels.bin` tileset and `area.acme` with its `%00` — are
+checked in as built, so there is nothing to run before a build.
 They are exported from `assets/areas/` and `assets/tilesets/` by `tools/tatort.py`, by hand and not by `make`; see
 _Tilesets and areas_.
-The sprite frames in `spr/hero.raw` work the same way, from `assets/sprites/` and `tools/phantombild.py`; see
+The sprite frames in `spr/hero.raw` and their colours in `spr/hero.acme` work the same way, from `assets/sprites/` and `tools/phantombild.py`; see
 _Sprite sets_.
 
 Everything about the layout follows the [EasyFlash Programmer's
@@ -243,7 +243,8 @@ Two consequences worth having in mind before touching the copy or scroll code:
   the end of the guard band in the copy epilogue and it never fires, over ~6500 frames of the stick going round all four
   corners of the camera's range, 256 frames per diagonal.
 
-**An area _is_ four files**: `map.bin` plus the tileset it indexes into — `colors.bin`, `screen.bin`, `pixels.bin`.
+**An area _is_ four data files**: `map.bin` plus the tileset it indexes into — `colors.bin`, `screen.bin`, `pixels.bin` —
+and `area.acme`, the source file with its `AREA_BACKGROUND`.
 They are what the engine loads, and they are export output of the `demo` area in `assets/areas/`, drawn with the
 `forest` tileset — see _Tilesets and areas_.
 The engine knows exactly one area; the editor already keeps several, and export picks which one the build gets.
@@ -260,10 +261,11 @@ One thing follows: **a map index means nothing outside its own area**, so nothin
 
 ### The camera — the whole area is visible, and nothing outside it
 
-**The camera is real state**: `CAMERA_X_*`/`CAMERA_Y_*` in `lib/mem.acme`, 16-bit, and it is **the map pixel at the
-top left of what is visible**. It only exists to clamp the scroll — `JOYSTICK` guards each of its four `SCROLL_*` calls
+**The camera is real state**: `CAMERA_X`/`CAMERA_Y` in `lib/mem.acme`, and it is **the map position at the top left of
+what is visible, in units of 2 pixels**, the only step it ever takes, so a byte per axis is enough: 0-231 and 0-173.
+The map pixel is `2*CAMERA_X + CAMERA_X_ODD`; the odd pixel comes from the start position and never changes. It only exists to clamp the scroll — `JOYSTICK` guards each of its four `SCROLL_*` calls
 with `+scroll_towards_max` / `+scroll_towards_zero`, which skip the scroll at the bound and otherwise step the camera by
-`SCROLL_SPEED`.
+one unit.
 
 Because it is the visible picture's corner, the bounds are simply 0 and the map's size less `VISIBLE_W`×`VISIBLE_H`:
 every pixel of the area can be shown and no pixel outside it ever is. `VISIBLE_W` = 304 and `VISIBLE_H` = 165 are
@@ -287,11 +289,10 @@ Four things about the clamp that are not obvious:
 - **`init_screen` deliberately bypasses it**, calling `SCROLL_L` directly. The startup fill scrolls a whole
   screen width and must not be clamped; `CAMERA_*_INIT` is then written after the fill to match where it left the
   camera.
-- **At `SCROLL_SPEED` 2 the camera keeps `CAMERA_*_INIT`'s parity**, and `+scroll_towards_max` stops a step short of a
-  bound rather than stepping past it. So a bound of the other parity costs a pixel of map at that edge and never shows
+- **The camera keeps the parity of `CAMERA_*_INIT_PX`**, and `CAMERA_*_MAX` is rounded down to it. So a bound of the other parity costs a pixel of map at that edge and never shows
   a pixel outside it. Today that is one pixel at the left, right and top, and none at the bottom. Making the start
   even would need an odd soft-scroll start, which the half-way copy trigger does not tolerate at speed 2.
-- **`CAMERA_*_INIT` is measured, not derived**, and `MAP_INIT_COL`/`MAP_INIT_ROW` do not give it to you: the
+- **`CAMERA_*_INIT_PX` is measured, not derived**, and `MAP_INIT_COL`/`MAP_INIT_ROW` do not give it to you: the
   sub-tile offsets `TILE_COL`/`TILE_ROW` come into it too. It is what calibrates the camera against the picture.
   **`MAP_INIT_*` is what it is calibrated against**, so moving the initial cursor invalidates it — re-measure both.
 - **`tools/camcheck.py` re-measures all of it**: it builds an area whose border is a different solid colour on each side,
@@ -531,9 +532,9 @@ the tileset — so map bytes stay valid across tileset edits, which `mktiles`' p
 `tools/tatort.py`, the tile and area editor (PySide6), edits both.
 It refuses what the hardware cannot show — a fourth colour in a char cell — and outlines the
 sprite-pointer cells of `RING_PHASE`, in magenta where the tile placed there will blink.
-**The root `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin` are export output**, written by the editor's Ctrl+E or
+**The root `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin`/`area.acme` are export output**, written by the editor's Ctrl+E or
 `tools/c64area.py export <area>`, and still checked in so the build needs no Python.
-Edit the area, not them: an edit to the `.bin` files is lost on the next export.
+Edit the area, not them: an edit to the exported files is lost on the next export.
 Exporting the `demo` area reproduces the checked-in files byte for byte, which is the test of the encoder.
 `tools/c64area.py check` validates every tileset and area and lists blinking pointer cells.
 
@@ -546,19 +547,19 @@ Two converters produce `.tiles`/`.bin` from images:
 - `tools/sheet2tiles.py` cuts a gridded sheet into `.tiles` text — the path for AI-generated tile sheets.
   Ask for a top-down sheet on a strict 16×16 grid with one dominant field colour per biome; a 16×16 source tile
   becomes one 24×16 C64 tile, which is nearly square on screen. The output is meant to be touched up by hand.
-- `tools/img2area.py` turns a scene image straight into all four area files. It only suits field-like terrain:
+- `tools/img2area.py` turns a scene image straight into all the area files. It only suits field-like terrain:
   a scene that never repeats has no tiles to share, so the reduction to 128 tiles is where it falls apart.
 
 `tools/c64gfx.py` owns the byte layout and the palette for all three, so they cannot drift apart.
 `tools/ringcheck.py` reports which visible cells the sprite pointers can still spoil and which tiles are to blame —
 the art half of _The sprite pointers sit in the screen ring_ below.
 
-**`%00` is a property of the area**, `AREA_BACKGROUND` in `config.acme`, and it wants to be the colour the area is
+**`%00` is a property of the area**, `AREA_BACKGROUND` in `area.acme`, and it wants to be the colour the area is
 mostly made of rather than black.
 A cell has only three colours of its own, so a free field colour is what makes a field-plus-outline tile immune to the
 sprite pointers and what leaves room for two terrains to meet inside one cell.
-A tileset records its `%00`, the `.bin` files do not, so export checks it against `AREA_BACKGROUND` and the editor
-offers to rewrite that line; `forest` is drawn against `GREEN`.
+A tileset records its `%00` and the `.bin` files do not, so every tool that writes them writes `area.acme` beside them;
+`forest` is drawn against `GREEN`.
 
 `assets/` is git-ignored except for `tilesets/`, `areas/`, `sprites/` and `tiles/*.tiles`, the only things in it that are inputs.
 
@@ -572,18 +573,23 @@ is no encoder that could choose.
 A set also keeps named animations — slots, speed, ping-pong — which are for the editor's preview only:
 the export does not carry them and the engine has no notion of one.
 
-**`spr/<name>.raw` is export output**, written by the editor's Ctrl+E or `tools/c64sprite.py export <name>` and checked in
-like the area's `.bin` files; `make check-assets` compares them.
-Slot _n_ is frames `2n` (multicolour) and `2n+1` (overlay), i.e. `SPRITE_FRAMES_BASE + 2n` in `SPRITE_FRAME`, and the file
-ends with the last used slot.
-`engine.acme` loads all of `spr/hero.raw` — another set means changing that `!bin` — and fills the frames up to
+**`spr/<name>.raw` and `spr/<name>.acme` are export output**, written by the editor's Ctrl+E or `tools/c64sprite.py export <name>` and checked in
+like the area's files; `make check-assets` compares them.
+Slot _n_ is frames `2n` (multicolour) and `2n+1` (overlay), i.e. `SPRITE_FRAMES_BASE + 2n` in `SPRITE_FRAME`, and the
+`.raw` ends with the last used slot.
+`engine.acme` loads all of `spr/hero.raw` — another set means changing that `!bin` and the `!source` of
+`spr/hero.acme` — and fills the frames up to
 `TEST_FRAMES_END` with test patterns, because the `SPRITE_FRAME` table points at them.
 
-**The colours in a set do not reach the engine by themselves.**
-`%01` and `%11` are `SPRITE_MULTICOLOR_01`/`_11` in `config.acme`, which export checks and the editor offers to rewrite.
-`%10` and the overlay's colour belong to a world sprite, not to a frame: they are its `SPRITE_COLOR_A`/`_B` entries in
-`sprites.acme`, edited by hand.
-The export only notes them in each frame's undisplayed 64th byte, the way SpritePad does.
+**The colours reach the engine as constants in `spr/<name>.acme`.**
+`%01` and `%11` are `SPRITE_MULTICOLOR_01`/`_11`, one pair for the whole screen: two sets in one build have to agree on
+them, and ACME rejects the second definition if they do not.
+Every used slot defines `HERO_<SPRITE>_FRAME`, `_COLOR_A` (`%10`) and `_COLOR_B` (the overlay), named after the sprite, or
+its slot number if it has no name.
+`%10` and the overlay's colour belong to a world sprite, not to a frame, so which sprite uses which constants is still the
+tables in `sprites.acme`, by hand; only sprites 7 and 8 do so far, the others are test sprites.
+Naming or renaming a sprite renames its constants, and the build then stops at the old name rather than showing the wrong
+sprite.
 
 `tools/editorkit.py` is what the two editors share: sheet, pixel editor, swatches, undo and the window's plumbing.
 It knows neither tiles nor sprites, so a change there has to be tried in both.
@@ -737,8 +743,8 @@ make budget                               # worst frame's raster line, all four 
 make difftest DIFF_REF=HEAD               # rendering after long diagonal runs, against a revision or a tree
 ```
 
-- **`check-assets`**: `tools/c64area.py check`, and the checked-in `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin` are
-  byte for byte what exporting the `demo` area gives, and `tools/c64sprite.py check` does the same for `spr/*.raw` — so an edit to one side that never reached the other fails.
+- **`check-assets`**: `tools/c64area.py check`, and the checked-in `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin`/`area.acme`
+  are byte for byte what exporting the `demo` area gives, and `tools/c64sprite.py check` does the same for `spr/` — so an edit to one side that never reached the other fails.
 - **`cartboot`**: `tools/cartboot.py` boots `engine.crt` under `x64` and checks the exit screenshot for the engine's
   black border and a picture in the middle. `x64`, because it is the emulator that shows boot-state bugs (see
   _Cartridge boot_).
@@ -917,7 +923,7 @@ Confirm any budget-adjacent result with the tracking compiled out.
 ### Measuring the visible window
 
 The camera clamp is exact because the visible picture's size and position are measured: `VISIBLE_W` = 304 and
-`VISIBLE_H` = 165 pixels, with `CAMERA_*_INIT` placing it — see _The camera_. `tools/camcheck.py` is the measurement
+`VISIBLE_H` = 165 pixels, with `CAMERA_*_INIT_PX` placing it — see _The camera_. `tools/camcheck.py` is the measurement
 and says how to read it.
 
 For any other question of the form "what is actually on screen", where the art matters, the older recipe still works:

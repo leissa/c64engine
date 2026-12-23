@@ -1,0 +1,3 @@
+; Generated with map.bin and the tileset's three .bin files: edit the area in tools/tatort.py and export it.
+; The shared %00 the tileset is drawn against.
+AREA_BACKGROUND = GREEN

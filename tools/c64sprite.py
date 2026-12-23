@@ -22,16 +22,25 @@ The export is `spr/<name>.raw`, 64 bytes a frame and two frames a slot: slot n i
 overlay, which is the pairing SPRITE_FRAME and the multiplexer's `ora #1` expect.
 It ends with the last used slot.
 A frame's 64th byte is not displayed; it carries the frame's colour and mode the way SpritePad writes them.
-The engine does not read it -- a world sprite's colours are its entries in SPRITE_COLOR_A and SPRITE_COLOR_B in
-src/sprites.acme, so the ones in a set are what the editor draws with and what to put there.
+
+The colours travel in a second file, `spr/<name>.acme`, which src/engine.acme sources: the shared two as
+SPRITE_MULTICOLOR_01 and _11, and for every used slot, by its name or else its number,
+
+  HERO_WALK_FRAME       the slot's entry for SPRITE_FRAME
+  HERO_WALK_COLOR_A     %10, for SPRITE_COLOR_A
+  HERO_WALK_COLOR_B     the overlay's colour, for SPRITE_COLOR_B
+
+with anything but letters and digits as an underscore, so two names of a set must not come out the same.
+Two sets in one build have to share SPRITE_MULTICOLOR_*, and acme rejects the second definition if they do not.
 
   tools/c64sprite.py import spr/hero.spd --name hero    # SpritePad 1.x .spd or bare frames become a set
-  tools/c64sprite.py export hero                        # the set -> spr/hero.raw
+  tools/c64sprite.py export hero                        # the set -> spr/hero.raw, spr/hero.acme
   tools/c64sprite.py check                              # every set, and that spr/ holds its export
 """
 import argparse
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -50,7 +59,7 @@ FRAME = 64                                  # bytes from one frame to the next
 SHEET_COLS, SHEET_ROWS = 8, 6
 SLOTS = SHEET_COLS * SHEET_ROWS             # 96 frames, of the 111 that fit at SPRITE_FRAMES
 
-SHARED = {1: "SPRITE_MULTICOLOR_01", 3: "SPRITE_MULTICOLOR_11"}      # bit pair -> its constant in src/config.acme
+SHARED = {1: "SPRITE_MULTICOLOR_01", 3: "SPRITE_MULTICOLOR_11"}      # bit pair -> its constant
 COLOR_MC, COLOR_HI = gfx.COLOR_NAMES.index("LIGHT_RED"), gfx.COLOR_NAMES.index("BLACK")     # a fresh slot's own two
 
 RATE_MAX = 100                              # PAL frames an animation can hold a sprite
@@ -60,7 +69,7 @@ ATTR_MULTICOLOR, ATTR_OVERLAY = 0x80, 0x10  # SpritePad's flags in the 64th byte
 
 
 def engine_shared():
-    """The shared colours src/config.acme sets, as {bit pair: colour or None}."""
+    """The shared colours of the sprites in the build, as {bit pair: colour or None}."""
     return {code: engine_color(name) for code, name in SHARED.items()}
 
 
@@ -123,10 +132,6 @@ class SpriteSet:
     @property
     def path(self):
         return os.path.join(SPRITE_DIR, self.name + ".sprites")
-
-    @property
-    def raw_path(self):
-        return os.path.join(RAW_DIR, self.name + ".raw")
 
     # --- queries -------------------------------------------------------------------------------------------
 
@@ -204,6 +209,34 @@ class SpriteSet:
                 out[s, 1, FRAME - 1] = self.colors[s, 1]
         return out.tobytes()
 
+    def labels(self):
+        """{slot: the prefix of its constants} for every used slot."""
+        def symbol(text):
+            return re.sub(r"[^A-Z0-9]+", "_", text.upper()).strip("_")
+
+        base = symbol(self.name)
+        if not re.match(r"[A-Z]", base):
+            base = "SET_" + base            # acme takes a leading digit for a number
+        out, taken = {}, {}
+        for s in filter(self.used, range(SLOTS)):
+            out[s] = f"{base}_{symbol(self.names.get(s, '')) or s}"
+            if out[s] in taken:
+                raise FormatError(f"sprite set {self.name}: slots {taken[out[s]]} and {s} would both be {out[s]} in "
+                                  "the engine; rename one")
+            taken[out[s]] = s
+        return out
+
+    def source(self):
+        """The acme source with the set's colours and frames; see the top of this file."""
+        lines = [f"; Generated from assets/sprites/{self.name}.sprites: "
+                 "edit the set in tools/phantombild.py and export it."]
+        lines += [f"{name} = {gfx.COLOR_NAMES[c]}" for name, c in zip(SHARED.values(), self.shared)]
+        for s, label in self.labels().items():
+            mc, hi = (gfx.COLOR_NAMES[c] for c in self.colors[s])
+            lines += ["", f"{label}_FRAME   = SPRITE_FRAMES_BASE + {2 * s}", f"{label}_COLOR_A = {mc}",
+                      f"{label}_COLOR_B = {hi}"]
+        return "\n".join(lines) + "\n"
+
     @classmethod
     def decode(cls, data, name, shared):
         """The inverse of encode, for frames in the engine's order: multicolour, overlay, multicolour, ..."""
@@ -242,28 +275,18 @@ def import_frames(path, name):
         raise FormatError(f"{path}: {e}")
 
 
-def shared_mismatches(sprites):
-    """[(constant, engine's colour or None, the set's)] for the shared colours src/config.acme has otherwise."""
-    engine = engine_shared()
-    return [(SHARED[code], engine[code], int(have)) for code, have in zip(SHARED, sprites.shared)
-            if engine[code] != have]
-
-
-def describe_mismatch(sprites, constant, have, want):
-    return (f"src/config.acme has {constant} = {gfx.COLOR_NAMES[have] if have is not None else '?'}, "
-            f"sprite set {sprites.name} is drawn with {gfx.COLOR_NAMES[want]}")
-
-
 def export(sprites, directory=RAW_DIR):
-    """Write the set as <directory>/<name>.raw.  Returns the path and warnings; refuses only an empty set."""
-    data = sprites.encode()
+    """Write the set as <directory>/<name>.raw and <name>.acme; returns both paths."""
+    data, source = sprites.encode(), sprites.source()
     if not data:
         raise FormatError(f"sprite set {sprites.name} is empty")
     os.makedirs(directory, exist_ok=True)
-    path = os.path.join(directory, sprites.name + ".raw")
-    with open(path, "wb") as f:
+    paths = [os.path.join(directory, sprites.name + ext) for ext in (".raw", ".acme")]
+    with open(paths[0], "wb") as f:
         f.write(data)
-    return path, [describe_mismatch(sprites, *m) for m in shared_mismatches(sprites)]
+    with open(paths[1], "w") as f:
+        f.write(source)
+    return paths
 
 
 # -------------------------------------------------------------------------------------------------------------
@@ -275,17 +298,18 @@ def load(name):
 
 
 def check():
-    """Every set loads, and spr/<name>.raw is its export.  Returns the exit status."""
+    """Every set loads, and spr/ holds its export.  Returns the exit status."""
     status = 0
     for n in list_names(SPRITE_DIR, ".sprites"):
         s = load(n)
         print(f"sprite set {n}: {sum(s.used(i) for i in range(SLOTS))} sprites")
-        for m in shared_mismatches(s):
-            print("warning:", describe_mismatch(s, *m))
-        raw = open(s.raw_path, "rb").read() if os.path.exists(s.raw_path) else b""
-        if raw != s.encode():
-            print(f"spr/{n}.raw is not the export of sprite set {n}")
-            status = 1
+        if not s.count():
+            continue                        # nothing to export yet
+        for ext, want in ((".raw", s.encode()), (".acme", s.source().encode())):
+            path = os.path.join(RAW_DIR, n + ext)
+            if (open(path, "rb").read() if os.path.exists(path) else b"") != want:
+                print(f"spr/{n}{ext} is not the export of sprite set {n}")
+                status = 1
     return status
 
 
@@ -295,10 +319,10 @@ def main():
     s = sub.add_parser("import", help="raw frames or a SpritePad 1.x .spd become assets/sprites/<name>.sprites")
     s.add_argument("source")
     s.add_argument("--name", required=True)
-    s = sub.add_parser("export", help="write a set to spr/<name>.raw")
+    s = sub.add_parser("export", help="write a set to spr/<name>.raw and .acme")
     s.add_argument("set")
     s.add_argument("-o", "--out", default=RAW_DIR)
-    sub.add_parser("check", help="load every set and compare it with its exported frames")
+    sub.add_parser("check", help="load every set and compare it with its export")
     a = p.parse_args()
 
     try:
@@ -307,10 +331,7 @@ def main():
             s.save()
             print(f"{s.path}: {sum(s.used(i) for i in range(SLOTS))} sprites")
         elif a.cmd == "export":
-            path, warnings = export(load(a.set), a.out)
-            for w in warnings:
-                print("warning:", w)
-            print(path)
+            print(*export(load(a.set), a.out), sep="\n")
         elif a.cmd == "check":
             return check()
     except (FormatError, OSError) as e:

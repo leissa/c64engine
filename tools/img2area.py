@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Convert a generated scene image into an area: map.bin plus the colors/screen/pixels tileset it indexes.
+"""Convert a generated scene image into an area: map.bin plus the colors/screen/pixels tileset and area.acme.
 
-The engine's four area files are authored assets with no generator behind them, and this is the on-ramp that makes
-generated art into one: an image goes in, the four files and a preview PNG come out.
+The engine's five area files are authored assets with no generator behind them, and this is the on-ramp that makes
+generated art into one: an image goes in, the five files and a preview PNG come out.
 
 Three lossy steps happen in a row and each one is worth seeing separately, which is what the previews are for:
 
@@ -20,7 +20,7 @@ the cells a sprite pointer can spoil lose their least-used color rather than the
   tools/img2area.py scene.jpg --cols 32          # the image is the whole area
   tools/img2area.py scene.jpg --cols 13          # ... one screen wide, wrapped to fill the area
   tools/img2area.py scene.jpg --bg auto          # let it pick the shared background color
-  tools/img2area.py scene.jpg -o /tmp/scene      # write the four files somewhere other than the tree
+  tools/img2area.py scene.jpg -o /tmp/scene      # write the files somewhere other than the tree
 """
 import argparse
 import os
@@ -95,7 +95,7 @@ def reduce_tiles(feat, limit):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("image")
-    p.add_argument("-o", "--out", default=".", help="directory for map.bin and the three tileset files")
+    p.add_argument("-o", "--out", default=".", help="directory for map.bin and the tileset files")
     p.add_argument("--cols", type=int, default=AREA_COLS, help="how many tiles wide the image maps to")
     p.add_argument("--rows", type=int, default=None, help="... and tall; default keeps the picture's aspect")
     p.add_argument("--bg", default="0", help="palette index of the shared %%00 color, or 'auto'")
@@ -155,8 +155,8 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "map.bin"), "wb") as f:
         f.write(area.tobytes())
-    gfx.write_tileset(a.out, pixels[used], screen[used], color[used])
-    print(f"{a.out}/: map.bin ({area.size} bytes) + colors/screen/pixels.bin")
+    gfx.write_tileset(a.out, pixels[used], screen[used], color[used], bg)
+    print(f"{a.out}/: map.bin ({area.size} bytes) + colors/screen/pixels.bin + area.acme")
 
     prefix = a.preview or os.path.splitext(a.image)[0]
     identity = np.arange(a.cols * rows).reshape(rows, a.cols)
