@@ -21,35 +21,21 @@ SCROLL_ROWS = SCREEN_ROWS-2
     !error "SCROLL_COLS-1 (", SCROLL_COLS-1, ") must be a multiple of TILE_COLS (", TILE_COLS, ")"
 }
 
-!if SPRITES != 0 {
-+scroll_sprites
-}
-
 INCREMENT_HARD_Y !zone {
     lda #SCREEN_ROWS+1
     sec
     isc HARD_Y              ; inc HARD_Y, then a = SCREEN_ROWS+1 - HARD_Y
     bne .return
+    sta HARD_Y              ; a is 0
 
-    lda #0
-    sta HARD_Y
-
-    ; a Y wrap shifts the AGSP origin by 16 chars
+    ; A Y wrap shifts the AGSP origin by 16 chars.  If that borrows from the row above, wrap X and give the row back.
     lda HARD_X
-    sec
-    sbc #16
-    sta HARD_X
-    ; re-add a full row: if that overflows back past SCREEN_COLS the subtraction
-    ; above stayed inside the row and we are done ...
-    clc
+    sbc #16                 ; the isc left the carry set
+    bcs +
     adc #SCREEN_COLS
-    cmp #SCREEN_COLS
-    bcs .return
-    ; ... otherwise it borrowed from the row above, so keep the wrapped X and
-    ; give the row back
-    sta HARD_X
     inc HARD_Y
-
++
+    sta HARD_X
 .return
     rts
 }
@@ -66,12 +52,12 @@ DECREMENT_HARD_Y !zone {
     lda HARD_X
     clc
     adc #16
-    sta HARD_X
-    sec
+    cmp #SCREEN_COLS
+    bcc +
     sbc #SCREEN_COLS
-    bmi .return
-    sta HARD_X
     dec HARD_Y
++
+    sta HARD_X
 
 .return
     rts
@@ -149,7 +135,7 @@ DECREMENT_HARD_Y !zone {
 ;      direction per axis.
 ;
 ;   Before any of that, every call moves the world sprites the other way, so they stay pinned to the map: see
-;   SCROLL_SPRITES_* in sprites.acme.
+;   +scroll_sprites_* in sprites.acme.
 ;   It moves the SPRITE_X/SPRITE_Y tables rather than the VIC registers, which the multiplexer rewrites from those
 ;   tables every frame.
 ;-------------------------------------------------------------------------------
@@ -200,11 +186,11 @@ DECREMENT_HARD_Y !zone {
 !if SPRITES != 0 {
   !if .vertical {
     ; SPRITE_Y is full resolution, so it tracks the camera pixel for pixel
-    !if .direction = 1 { jsr SCROLL_SPRITES_U } else { jsr SCROLL_SPRITES_D }
+    +scroll_sprites_y .direction
   } else {
     ; SPRITE_X is half resolution, so one unit is exactly one SCROLL_SPEED step of the camera
     !if SCROLL_SPEED != 2 { !error "SPRITE_X steps one unit per scroll, which is two pixels only at SCROLL_SPEED 2" }
-    !if .direction = 1 { jsr SCROLL_SPRITES_L } else { jsr SCROLL_SPRITES_R }
+    +scroll_sprites_x .direction
   }
 }
 

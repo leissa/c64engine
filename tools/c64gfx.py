@@ -248,11 +248,4 @@ def encode_cells(cells, dist, best, bg, cell_cols, dither):
         thr = 0.5 + dither * (bayer_thresholds(cell_cols, n) - 0.5)
         codes = np.take_along_axis(two, (t > thr).astype(np.int64)[..., None], axis=2)[..., 0]
 
-    # Reorder the three free colors by use so that %11 is the dominant one -- a cell whose sprite-pointer byte gets
-    # rewritten then loses its least important color rather than its main one.
-    counts = np.stack([(codes == c).sum(1) for c in (1, 2, 3)], axis=1)
-    order = np.argsort(-counts, axis=1, kind="stable")         # most-used first
-    colors = np.take_along_axis(best, order, axis=1)[:, ::-1]   # ... so reversed puts it last, i.e. in %11
-    remap = np.zeros((n, 4), dtype=np.int64)
-    np.put_along_axis(remap[:, 1:], order[:, ::-1], np.arange(1, 4)[None, :].repeat(n, 0), axis=1)
-    return colors, remap[np.arange(n)[:, None], codes]
+    return order_by_use(best, codes, bg)

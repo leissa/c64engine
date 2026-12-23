@@ -29,49 +29,20 @@ cell whose tile uses only %00 and one colour there cannot be spoiled.
 """
 import argparse
 
-AREA_COLS = AREA_ROWS = 32
-TILE_COLS, TILE_ROWS = 3, 2
-SCREEN_COLS, SCREEN_ROWS = 40, 25
-TILES = 128
-RING = 1024
-BAD = range(1016, 1024)                      # SPRITE_PTR = SCREEN+$3f8 .. +7
+import numpy as np
 
-MAP_W, MAP_H = AREA_COLS * TILE_COLS, AREA_ROWS * TILE_ROWS
+import ringcheck
+from c64gfx import AREA_COLS, TILE_COLS, TILE_ROWS, TILE_CHARS, TILES
+from ringcheck import RING, SCREEN_COLS, visible
 
 # What init_ptrs pairs ring offset 0 with today: the map char the cursors start on.
 PHASE_DEFAULT = -((27 * TILE_COLS + 2) + SCREEN_COLS * (2 * TILE_ROWS + 1)) % RING   # 741
 
 
-def visible(mc, mr):
-    """Can this char cell ever be seen?  Every cell of the map can: the camera reaches each edge."""
-    return 0 <= mc < MAP_W and 0 <= mr < MAP_H
-
-
-def bad_cells(phase):
-    out = []
-    for mr in range(MAP_H):
-        base = (phase + SCREEN_COLS * mr) % RING
-        for mc in range(MAP_W):
-            if (base + mc) % RING in BAD:
-                out.append((mc, mr))
-    return out
-
-
 def immunity():
     """Per tile and char: does the art use only %00 and %11, so a wrong screen byte cannot show?"""
-    px = open("pixels.bin", "rb").read()
-    out = []
-    for t in range(TILES):
-        chars = []
-        for c in range(TILE_COLS * TILE_ROWS):
-            ok = True
-            for r in range(8):
-                b = px[c * 8 * TILES + r * TILES + t]
-                for s in (0, 2, 4, 6):
-                    ok = ok and ((b >> s) & 3) not in (1, 2)
-            chars.append(ok)
-        out.append(chars)
-    return out
+    pixels = np.fromfile("pixels.bin", dtype=np.uint8).reshape(TILE_CHARS * 8, TILES).T
+    return [[not ringcheck.cell_codes(pixels, t, c) & {1, 2} for c in range(TILE_CHARS)] for t in range(TILES)]
 
 
 def tabulate(phase, with_art):
@@ -81,7 +52,7 @@ def tabulate(phase, with_art):
         m, immune = open("map.bin", "rb").read(), immunity()
 
     per = {}
-    for mc, mr in bad_cells(phase):
+    for mc, mr in ringcheck.spoiled_cells(phase):
         per.setdefault(mr, []).append(mc)
 
     print(f"phase {phase}: {sum(len(v) for v in per.values())} cells in {len(per)} runs, "
@@ -99,8 +70,8 @@ def tabulate(phase, with_art):
                        [(mr % TILE_ROWS) * TILE_COLS + (mc % TILE_COLS)] for mc in cs)
             row += f" {safe}/{len(cs)} |"
         print(row)
-    print(f"\nWithin a run the cells are hardware sprites 0..{len(BAD) - 1} left to right: ring offset "
-          f"{BAD[0]}+n is sprite n's pointer, its high nibble is the cell's %01 colour and its low nibble %10.")
+    print(f"\nWithin a run the cells are hardware sprites 0..7 left to right: ring offset "
+          f"{RING - 8}+n is sprite n's pointer, its high nibble is the cell's %01 colour and its low nibble %10.")
 
 
 def main():
@@ -130,7 +101,7 @@ def main():
 
     rows = []
     for phase in range(RING):
-        cells = bad_cells(phase)
+        cells = ringcheck.spoiled_cells(phase)
         vis = sum(visible(mc, mr) for mc, mr in cells)
         rows.append((vis, art_spoiled(cells) if a.art else 0, phase, len(cells)))
     rows.sort()
@@ -159,7 +130,7 @@ def main():
     show = tied[0][2]
     print(f"\nphase {show}, cell by cell:")
     per = {}
-    for mc, mr in bad_cells(show):
+    for mc, mr in ringcheck.spoiled_cells(show):
         per.setdefault(mr, []).append(mc)
     for mr in sorted(per):
         cs = sorted(per[mr])

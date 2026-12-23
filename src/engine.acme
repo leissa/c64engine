@@ -69,20 +69,20 @@ TILE_MAP_GUARD_ROWS = (SCROLL_ROWS-1)/TILE_ROWS + 1
 ; The tileset: one plane of TILES bytes per char, and -- for the pixels -- per char and pixel row.
 *=TILE_COLOR
 !bin "colors.bin"
-!if * - TILE_COLOR != TILE_COLS*TILE_ROWS*TILES {
-    !error "colors.bin is ", *-TILE_COLOR, " bytes but TILE_COLS*TILE_ROWS*TILES is ", TILE_COLS*TILE_ROWS*TILES, "; the file and TILES disagree"
+!if * - TILE_COLOR != TILE_CHARS*TILES {
+    !error "colors.bin is ", *-TILE_COLOR, " bytes but TILE_CHARS*TILES is ", TILE_CHARS*TILES, "; the file and TILES disagree"
 }
 
 *=TILE_SCREEN
 !bin "screen.bin"
-!if * - TILE_SCREEN != TILE_COLS*TILE_ROWS*TILES {
-    !error "screen.bin is ", *-TILE_SCREEN, " bytes but TILE_COLS*TILE_ROWS*TILES is ", TILE_COLS*TILE_ROWS*TILES, "; the file and TILES disagree"
+!if * - TILE_SCREEN != TILE_CHARS*TILES {
+    !error "screen.bin is ", *-TILE_SCREEN, " bytes but TILE_CHARS*TILES is ", TILE_CHARS*TILES, "; the file and TILES disagree"
 }
 
 *=TILE_PIXELS
 !bin "pixels.bin"
-!if * - TILE_PIXELS != TILE_COLS*TILE_ROWS*8*TILES {
-    !error "pixels.bin is ", *-TILE_PIXELS, " bytes but TILE_COLS*TILE_ROWS*8*TILES is ", TILE_COLS*TILE_ROWS*8*TILES, "; the file and TILES disagree"
+!if * - TILE_PIXELS != TILE_CHARS*8*TILES {
+    !error "pixels.bin is ", *-TILE_PIXELS, " bytes but TILE_CHARS*8*TILES is ", TILE_CHARS*8*TILES, "; the file and TILES disagree"
 }
 
 !ifdef AUTOPILOT {

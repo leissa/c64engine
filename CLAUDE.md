@@ -105,9 +105,9 @@ Read it top to bottom and you have the image's layout.
 
 Code that lives in one file but runs from another's position is a macro, instantiated where it has always been emitted,
 because moving code shifts everything behind it, and with it page crossings the cycle counts depend on.
-So `init_screen` is placed by `engine.acme` after the modules, and the sprite code by its users: `SCROLL_SPRITES_*` by
-`scroll.acme`, `+multiplex_sprites` at the end of the IRQ chain and `+panel_row`/`+sort_sprites`/`+schedule_sprites` in
-`last_irq`, all by `raster.acme`.
+So `init_screen` is placed by `engine.acme` after the modules, and the sprite code by its users: `+scroll_sprites_y`/`_x`
+by `scroll.acme`, `+multiplex_sprites` at the end of the IRQ chain, `+panel_row`/`+sort_sprites`/`+schedule_sprites` in
+`last_irq` and `+insert_sprite_routine` behind it, all by `raster.acme`.
 `raster.acme` still decides _when_ each runs; `sprites.acme` only says what it does.
 The split into these files was checked byte for byte — every build switch assembles to the same object as before — so a
 reorganisation like it should be too: `cmp` the `.obj` before and after, and only a change in emitted order needs
@@ -183,7 +183,7 @@ from. The macro carries `.soft_direction` (`= .direction` vertically, `= -.direc
 anything reading or stepping `SOFT_*`/`HARD_X` keys off `.soft_direction`, everything else off `.direction`. Getting
 that wrong swaps the copy trigger between the two horizontal directions and is invisible in a screenshot.
 
-`SCROLL_SPRITES_U`/`_D`/`_L`/`_R` (in `sprites.acme`) keep the sprites pinned to the map: `SPRITE_X`/`SPRITE_Y` are screen
+`+scroll_sprites_y`/`+scroll_sprites_x` (in `sprites.acme`, inlined into each scroll) keep the sprites pinned to the map: `SPRITE_X`/`SPRITE_Y` are screen
 coordinates, so a camera step has to move every sprite the other way. **All `SPRITES` world sprites scroll, with no
 exclusions** — the panel row is a disjoint set that `last_irq` writes straight into the hardware, so nothing here has to
 keep clear of it. What the world sprites must not do is come up past the line the multiplexer can first reach, and that
@@ -237,7 +237,7 @@ Two consequences worth having in mind before touching the copy or scroll code:
 - **A tile step is not an `inc`.** Along the map that is ±1 with a carry, down it is ±`AREA_COLS` with a carry.
   `scroll.acme` does it with `wrap_add`/`wrap_sub` and a `MAP_PAGES` mask, so a cursor physically cannot address outside
   the map; `tiles.acme`'s `+step_map_ptr` does it unmasked inside a single copy, which is safe because of the guard
-  band after the map — see _The camera_ below. Verified: instrument `MAP_POS_HI_TMP`/`_LO_TMP` against `TILE_MAP` ..
+  band after the map — see _The camera_ below. Verified: instrument `COL_MAP_POS_*_TMP`/`ROW_MAP_POS_*_TMP` against `TILE_MAP` ..
   the end of the guard band in the copy epilogue and it never fires, over ~6500 frames of the stick going round all four
   corners of the camera's range, 256 frames per diagonal.
 
@@ -365,6 +365,12 @@ The even sprite is in front because lower sprite numbers win priority, so the hi
 The multicolour `%01` and `%11` colours are not per sprite — they are `VIC_SPRITE_MULTICOLOR_01`/`_11`, written once at
 startup (brown and grey).
 
+**The sort leaves the y values in `SPRITE_Y_SORTED`**, which the zone checks below read, so they are gathered once.
+What is unrolled is the walk over an already sorted list, the normal case; an element out of place goes through
+`insert_sprite`.
+The scripted runs hardly reach that path, so a change to it needs its own test: a small `.prg` that sorts random
+`SPRITE_Y` tables and `jam`s on a wrong order takes minutes to write.
+
 **Scheduling is decided in `last_irq`, before the frame is drawn.** A slot is busy for `SPRITE_HEIGHT` lines, so
 sprite _n_ of the display list can only use slot `n % SPRITE_SLOTS` if it is that far below sprite `n-SPRITE_SLOTS`.
 The old code discovered this the hard way and dropped whatever it could not place — sprites blinking out at random
@@ -447,8 +453,8 @@ The bitmap needs `$01` at `ALL_RAM` (half of it is under I/O) and colour RAM nee
 and screen, switches to `ALL_RAM` and writes rows 0..7 with `iny`; a `.down` slot writes rows 7..0 with `dey`,
 switches back to I/O and writes screen and colour at `y = 0`.
 That is one `$01` switch and no `ldy` per char instead of two switches and an `ldy`.
-A period of 2 (the column copy) alternates on its own; a period of 3 (the row copy) ends a tile on an `.up` slot, so
-`.slots_end` hands slot 0 back I/O and `y = 0` once per tile, and the entry dispatch and `.finish` set the mode for the
+A period of 2 (the row copy, `TILE_ROWS`) alternates on its own; a period of 3 (the column copy, `TILE_COLS`) ends a tile on an `.up` slot, so
+`.slots_end` hands slot 0 back I/O and `y = 0` once per tile, and the entry dispatch and `.epilogue` set the mode for the
 slot they enter and leave.
 **Along a column copy the pixel stores are self-modified `sta abs,y`.** The chars are consecutive in the bitmap, so
 each row store is `sta BITMAP+row,y` with the operand's high byte patched to the current bitmap page and `y` the
@@ -492,7 +498,7 @@ axis, and `+copy_axis` points the `COPY_*` symbols at that axis' `COL_*_TMP`/`RO
 operand and patched address is fixed at assembly time. There used to be a third tier of pointers shared by both axes,
 copied in and out every copy frame; dropping it was worth two raster lines.
 
-Keep an eye on the code segment. It runs `$0885-$1c37` against `SONG_DATA` at `$2000` — about 970 bytes of headroom, after
+Keep an eye on the code segment. It runs `$0885-$1c25` against `SONG_DATA` at `$2000` — about 985 bytes of headroom, after
 inlining the char copy cost ~360 and the page patching ~200, and `-DDEVELOP -DDEBUG` takes another ~70 — and
 unrolling here eats that margin fast: expanding the loop per entry point instead of sharing it cost ~900 bytes. ACME
 only _warns_ when the next segment starts inside this one, so an overflow silently gets the tail of the code overwritten
@@ -639,7 +645,7 @@ Two that already bit:
   Boot with DEN clear and the border never opens for that whole frame, whatever else touches `$d011` later.
 - **The whole VIC register file must be initialised, `VIC_CTRL_X` above all.**
   The engine writes `$d016` exactly once
-  per frame from the raster IRQ (`raster.acme:96` is the only write in the tree) and never touches the registers it does
+  per frame from the raster IRQ (the `sta VIC_CTRL_X` in `raster.acme` is the only write in the engine) and never touches the registers it does
   not use.
   Leave `$d016` at its power-up value and the right-hand border stops closing from the VSP down — the display runs to
   the 40-column edge while the left side stays at 38.
@@ -795,11 +801,12 @@ Speed 1 is gone now, so only the speed-2 rows still describe the engine. Referen
 | column copy: patched `sta abs,y` pixels    | 2              | line 35       |
 | copy works on the per-axis cursors in place | 2             | line 33       |
 | + scheduling, panel immediates, tail calls  | 2             | line 29       |
+| sort fills `SPRITE_Y_SORTED`, checks unrolled | 2           | line 24       |
 
-The last two rows are one build apart and were each confirmed by a repeat pass, so they also calibrate the two workloads against each other:
+The `TILES` 128 row and the one above it are one build apart and were each confirmed by a repeat pass, so they also calibrate the two workloads against each other:
 the alternating stick is the harsher of the two, and the old ~43 reading was optimistic.
 
-So on that workload there is **no** headroom at `SCROLL_SPEED` 2 — line 44 is exactly the limit, and the line 46 build
+So on that workload that build had **no** headroom — line 44 is exactly the limit, and the line 46 build
 before it was two lines over — and the flat-map cursor arithmetic
 (`+step_map_ptr`, a 16-bit `+AREA_COLS` per tile instead of an `inc` of a row byte) accounts for roughly three of the
 lines that went. Anything else added to `last_irq` at this speed needs measuring, not guessing.
@@ -811,12 +818,12 @@ work; so do two of three orderings of all four diagonals. The camera reaching th
 hit: on one ordering the old build's worst frame ended one line inside the limit and the new one's one line past it.
 Measure with all four diagonals from now on — the two-diagonal readings in the table above are optimistic.
 
-The last three rows of the table are that workload: the stick cycles down+right, up+left, up+right, down+left, 128
+The rows from **all four diagonals** on are that workload: the stick cycles down+right, up+left, up+right, down+left, 128
 frames each (`$f5`, `$fa`, `$f6`, `$f9`, picked by bits 7-8 of a 16-bit frame counter) — `-DSTICK_DIAGONALS` now,
 then a patch to the stick read — and each threshold runs for 200M cycles, about 10,000 frames. 100M cycles read 45 for the build that 200M read 46 for, so the worst frame
 is rare enough that the run length matters. All thresholds run in parallel in about 30 seconds, so there is no reason
-to bisect sequentially. The copy-loop optimisations brought the worst frame from 46 to **35** (confirmed at 400M cycles), and the sweep after
-them to **29**, fifteen lines of headroom against the limit of 44 on every diagonal.
+to bisect sequentially. The copy-loop optimisations brought the worst frame from 46 to **35** (confirmed at 400M cycles), and two sweeps after
+them to **24**, twenty lines of headroom against the limit of 44 on every diagonal.
 
 `make regress` does not reach the copy's rare paths, so rendering is also checked differentially: **`make difftest`**
 (`tools/difftest.sh`) drives this tree and a reference — a directory or a git revision — with that same four-diagonal

@@ -223,8 +223,6 @@ copier !zone {
     lda #>(EF_WINDOW + $100)
     sta EF_SRC + 1
 
-    ldy #0
-
 .next_chunk
     ldx EF_TBL_IDX
     lda EF_TBL_RAM + 0, x
@@ -306,10 +304,9 @@ copier !zone {
     bne -
     lda #EF_16K
     sta EF_CTRL
-    ldy #0
     rts
 
-    ; Advance the source by one page, following the bank wrap. Returns Y = 0.
+    ; Advance the source by one page, following the bank wrap.
 .next_page
     inc EF_SRC + 1
     lda EF_SRC + 1
@@ -321,7 +318,6 @@ copier !zone {
     lda EF_CUR_BANK
     sta EF_BANK
 +
-    ldy #0
     rts
 
 }

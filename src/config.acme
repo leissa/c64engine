@@ -29,6 +29,7 @@ LINE_0       = FIRST_BADLINE-3
 SCROLL_SPEED = 2
 TILE_COLS    = 3 ; must divide SCROLL_COLS-1 = 39 exactly (-> 13); asserted in scroll.acme
 TILE_ROWS    = 2 ; must divide SCROLL_ROWS-1 = 22 exactly (-> 11); asserted in scroll.acme
+TILE_CHARS   = TILE_COLS*TILE_ROWS
 SCREEN_COLS  = 40 ; horizontal screen chars in memory. the screen is in 38x24 mode
 SCREEN_ROWS  = 25 ; vertical screen chars in memory. the screen is in 38x24 mode
 
@@ -197,7 +198,7 @@ AREA_BACKGROUND  = GREEN
         !set TILE_PLANE_CROSSINGS = TILE_PLANE_CROSSINGS + 1
     }
 }
-!for .char, 0, TILE_COLS*TILE_ROWS-1 {
+!for .char, 0, TILE_CHARS-1 {
     +check_tile_plane TILE_COLOR  + .char*TILES
     +check_tile_plane TILE_SCREEN + .char*TILES
     !for .row, 0, 7 {
@@ -205,7 +206,7 @@ AREA_BACKGROUND  = GREEN
     }
 }
 !if TILE_PLANE_CROSSINGS != 0 {
-    !error TILE_PLANE_CROSSINGS, " of the ", TILE_COLS*TILE_ROWS*10, " tileset planes cross a page boundary; TILES (", TILES, ") must be a power of two and TILE_COLOR/TILE_SCREEN/TILE_PIXELS multiples of it"
+    !error TILE_PLANE_CROSSINGS, " of the ", TILE_CHARS*10, " tileset planes cross a page boundary; TILES (", TILES, ") must be a power of two and TILE_COLOR/TILE_SCREEN/TILE_PIXELS multiples of it"
 }
 ; The multiplexer degrades in powers of two: SPRITE_ZONES_MAX sprites per slot when
 ; nothing clusters, then half of them on alternate frames, then a quarter on

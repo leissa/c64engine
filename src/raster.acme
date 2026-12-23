@@ -242,8 +242,7 @@ SOFT_Y = *+1
     ; reload pre-computed VIC_CTRL_Y value
     pla
     sta VIC_CTRL_Y
-    and #CTRL_Y_MASK
-    pha
+    and #CTRL_Y_MASK        ; stays in a until the soft scroll is issued below
 
 ;-------------------------------------------------------------------------------
 ; use wait time to setup sprites
@@ -252,19 +251,18 @@ SOFT_Y = *+1
     ; todo
 
 ; Which raster line did the AGSP region actually end on?  This is pure slack --
-; the wait below polls for a fixed line -- so the stash is free here, and
+; the wait below polls for a fixed line -- so the stash is free here (y, a is taken), and
 ; last_irq does the comparing where timing is free too.  See "Measuring the AGSP
 ; band" in CLAUDE.md.
 !ifdef AGSP_LIMIT {
-    lda VIC_RASTER
-    sta AGSP_MARK
+    ldy VIC_RASTER
+    sty AGSP_MARK
 }
 
 ;-------------------------------------------------------------------------------
 ; issue soft scroll
 ;-------------------------------------------------------------------------------
 
-    pla
     ; wait till end of AGSP region
     ldy #SPRITE_MULTIPLEX_START
 -
@@ -357,4 +355,6 @@ restore_registers
     rti
 
 EMPTY_INTERRUPT = *-1
+
++insert_sprite_routine
 }

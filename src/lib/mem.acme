@@ -70,7 +70,7 @@ SPRITE_COUNTER         = $31 ; display list position the multiplexer resumes its
 ; The cycle exact code reads it instead of the immediate to spend one more cycle.
 CTRL_Y_INVALID_COPY    = $33
 ;                        $34-$35 free
-SPRITES_SHOWN          = $36 ; how many entries of SPRITE_QUEUE the multiplexer walks this frame
+SPRITES_SHOWN          = $36 ; how many entries of its display list the multiplexer walks this frame
 SPRITE_PHASE           = $37 ; incremented once per frame; picks which subset a thinned display list shows
 AUTOPILOT_FROZEN       = $38 ; -DAUTOPILOT only: set once the scripted run has finished
 SPRITE_DROPPED         = $39 ; -DSPRITE_DROP_LIMIT only: the largest y the multiplexer was too late for
@@ -87,7 +87,7 @@ CAMERA_Y_HI            = $3e
 SPRITE_ORDER    = $40; - $4f, sprite ids sorted by SPRITE_Y, maintained across frames
 SPRITE_Y        = $50; - $5f, screen y per sprite id
 SPRITE_QUEUE    = $60; - $6f, the subset the multiplexer shows this frame, in y order
-SPRITE_Y_SORTED = $70; - $7f, SPRITE_Y read out in sorted order, for the zone check
+SPRITE_Y_SORTED = $70; - $7f, SPRITE_Y in sorted order, filled by the sort for the zone checks
 
 ; SPRITE_X is stepped by the scroll and the stick with inc/dec zp,x; seeded from sprite_x_init.
 ; The other per sprite tables stay in sprites.acme: the multiplexer reads them with abs,y, which has no zp form.

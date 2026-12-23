@@ -71,7 +71,6 @@
 ; 6 bytes per row (lda abs,x + sta abs,y); .down slots start straight on row 7
 PIXEL_STORE_UP_BASE   = 14 + 3
 PIXEL_STORE_DOWN_BASE = 3
-TILE_CHARS = TILE_COLS * TILE_ROWS
 
 ; Step the destination on by one char.
 ;
@@ -268,18 +267,14 @@ TILE_CHARS = TILE_COLS * TILE_ROWS
     jsr .patch_page
 +
 }
-    ; aim both map reads at the tile the prologue staged
-    lda COPY_MAP
-    sta .map_entry+1
-    sta .map_loop+1
-    lda COPY_MAP+1
-    sta .map_entry+2
-    sta .map_loop+2
+    ; aim the loop's map read at the tile to resume in
+    +copy COPY_MAP, .map_loop+1
+    +copy COPY_MAP+1, .map_loop+2
 
-    ; resume where the previous frame stopped
+    ; resume where the previous frame stopped: x = that tile, read through the pointer without touching y
+    ldx #0
+    lax (COPY_MAP, x)
     lda .phase
-.map_entry
-    ldx TILE_MAP                    ; does not disturb a
     !for .s, 0, .period-1 {
         !if .s != .period-1 {
             cmp #.s
