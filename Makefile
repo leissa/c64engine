@@ -58,7 +58,7 @@ VICE_LABELS := labels.vice
 # The two binaries have separate source lists so that editing one does not rebuild the other, and efboot.bin is
 # filtered out because it is a build product, not tile data.
 LIB_SRC     := $(sort $(wildcard lib/*.acme))
-ENGINE_SRC  := $(sort $(filter-out $(EFBOOT_ACME),$(wildcard *.acme))) $(LIB_SRC)
+ENGINE_SRC  := $(sort $(filter-out $(EFBOOT_ACME),$(wildcard *.acme)) $(wildcard test/*.acme)) $(LIB_SRC)
 ENGINE_DATA := $(sort $(filter-out $(EFBOOT_BIN),$(wildcard *.bin)) \
                      $(wildcard snd/*.bin) $(wildcard spr/*.raw))
 
@@ -107,8 +107,8 @@ $(CRT): $(ENGINE_OBJ) $(EFBOOT_BIN) $(EAPI) $(MKCART)
 	@echo '===> MKCART $@'
 	$(Q)$(call mkcart,$(ENGINE_OBJ),$@)
 
-# Headless autopilot run; see tools/regress.sh and the AUTOPILOT block in
-# joystick.acme.  Pass a previously captured directory to also diff rendering:
+# Headless autopilot run; see tools/regress.sh and test/autopilot.acme.
+# Pass a previously captured directory to also diff rendering:
 #   make regress REGRESS_REF=regress-before
 regress:
 	@echo '===> REGRESS'

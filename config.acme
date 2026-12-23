@@ -1,0 +1,263 @@
+; The engine's tunables, everything derived from them, and the assertions that tie them together.
+; Emits no bytes: engine.acme sources it before any code, so every module sees these as constants.
+; tools/c64area.py and tools/ringcheck.py read RING_PHASE, AREA_BACKGROUND and the tile geometry out of this file.
+
+!ifdef DEBUG {
+    CTRL_X         = %00011000 ; 40 cols
+    CTRL_Y_INVALID = %00111000 ; 25 rows
+} else {
+    CTRL_X         = %00010000 ; multi color
+    CTRL_Y_INVALID = %01110000 ; invalid mode
+}
+
+CTRL_Y_MASK = %10111111 ; bitmap mode
+
+; Every $d011 the engine writes carries CTRL_Y_INVALID's RSEL bit, so that bit
+; decides where the vertical border flag switches and hence where the display
+; window begins and ends.  See lib/vic.acme.
+!if (CTRL_Y_INVALID & VIC_RSEL) != 0 {
+VERTICAL_BORDER_TOP = VIC_VERTICAL_BORDER_TOP_25
+VERTICAL_BORDER_BOT = VIC_VERTICAL_BORDER_BOT_25
+} else {
+VERTICAL_BORDER_TOP = VIC_VERTICAL_BORDER_TOP_24
+VERTICAL_BORDER_BOT = VIC_VERTICAL_BORDER_BOT_24
+}
+
+LINE_0       = FIRST_BADLINE-3
+; Pixels per frame of camera travel, on both axes.  Fixed rather than tunable: the copy scheduling is built for two
+; pixels a step, i.e. four soft scroll steps per char.
+SCROLL_SPEED = 2
+TILE_COLS    = 3 ; must divide SCROLL_COLS-1 = 39 exactly (-> 13); asserted in scroll.acme
+TILE_ROWS    = 2 ; must divide SCROLL_ROWS-1 = 22 exactly (-> 11); asserted in scroll.acme
+SCREEN_COLS  = 40 ; horizontal screen chars in memory. the screen is in 38x24 mode
+SCREEN_ROWS  = 25 ; vertical screen chars in memory. the screen is in 38x24 mode
+
+; The map is one Zelda-style area of AREA_COLS x AREA_ROWS tiles, about 2.4 by 2.6
+; screens.  It lives at TILE_MAP row major with an AREA_COLS byte stride, so a tile
+; is at TILE_MAP + row*AREA_COLS + col and the map cursor is a plain 16 bit offset
+; into it.  Several areas, and moving between them, is a later problem; nothing here
+; knows about more than this one.
+AREA_COLS = 32
+AREA_ROWS = 32
+; The map in pages, for the wrap_add/wrap_sub masks that keep a cursor inside it.
+MAP_PAGES = AREA_COLS*AREA_ROWS/256
+
+; Where the map cursor starts, in tiles into the map, plus the sub-tile offset the copy
+; starts on; init_screen then scrolls left by a screen while filling it -- which is what
+; CAMERA_*_INIT records.
+MAP_INIT_COL  = 27
+MAP_INIT_ROW  = 2
+MAP_INIT      = MAP_INIT_ROW*AREA_COLS + MAP_INIT_COL
+TILE_COL_INIT = 2
+TILE_ROW_INIT = 1
+; The same position in chars, which is what the ring phase below is measured against.
+MAP_INIT_CHAR_COL = MAP_INIT_COL*TILE_COLS + TILE_COL_INIT
+MAP_INIT_CHAR_ROW = MAP_INIT_ROW*TILE_ROWS + TILE_ROW_INIT
+
+; Screen memory is a SCREEN_RING byte ring -- tiles.acme masks a cursor's high byte -- and the VIC
+; reads the sprite pointers from SCREEN+$3f8, which is inside it.
+; So ring offsets 1016..1023 hold pointers the multiplexer rewrites every frame rather than screen
+; codes, and the char cells mapping there take their %01/%10 colours from them: blinking garbage, in
+; runs of up to 8 chars within one map row.  The README's "give priority to colour %11" note is the
+; art side of the same problem.
+;
+; Which cells they are is free, because the phase of the ring is free:
+;   char (mc, mr) of the area sits at ring offset (RING_PHASE + mc + SCREEN_COLS*mr) mod SCREEN_RING.
+; The runs come in clusters of two or three adjacent rows that repeat every 26 rows -- 26*SCREEN_COLS
+; = SCREEN_RING+16, the same coupling INCREMENT_HARD_Y corrects HARD_X by.
+; The camera reaches every edge of the area, so no cell can be parked out of sight: what the phase
+; decides is how many land on the map at all, 32 to 64, because the area's 96 char columns do not tile
+; the ring evenly and a run can fall off the end of a row.  344 is one of the 11 phases at 32, chosen
+; on that alone so it holds for any map, and tie-broken on the current area's art.
+; tools/ringphase.py enumerates all of them; tools/ringcheck.py says which cells the art leaves blinking.
+RING_PHASE = 344
+
+; The write cursors and the AGSP origin must start on the same ring cell or the picture comes up
+; shifted, so both follow from RING_PHASE: init_ptrs pairs RING_INIT with the map char above, and the
+; bitmap runs 8 bytes per char.
+RING_INIT  = (RING_PHASE + MAP_INIT_CHAR_COL + SCREEN_COLS*MAP_INIT_CHAR_ROW) & (SCREEN_RING-1)
+PIXEL_INIT = (8*RING_INIT) & 8191
+; raster.acme starts the display at ring offset SCREEN_COLS*HARD_Y - HARD_X, so name RING_INIT as the
+; one (x, y) in range that reaches it.
+HARD_Y_INIT = (RING_INIT + SCREEN_COLS-1) / SCREEN_COLS
+HARD_X_INIT = SCREEN_COLS*HARD_Y_INIT - RING_INIT
+
+!if HARD_X_INIT >= SCREEN_COLS or HARD_Y_INIT > SCREEN_ROWS {
+    !error "RING_PHASE (", RING_PHASE, ") wants HARD_X/HARD_Y to start at ", HARD_X_INIT, "/", HARD_Y_INIT, ", outside 0..", SCREEN_COLS-1, " and 0..", SCREEN_ROWS
+}
+
+; The camera is the map pixel at the top left of what is visible, so the whole area is visible and nothing outside it
+; is: it runs from 0 to the map's size less the visible picture's.
+; The visible picture is smaller than the screen matrix -- the AGSP band covers its top, 38 column mode its sides, and
+; the last rows fall past the bottom border -- so the copies fill screen cells around it that are never displayed.
+; At the clamps those cells read past the map's edge, which TILE_MAP_GUARD makes harmless.
+; VISIBLE_W/H are measured, not derived: see "The camera" in CLAUDE.md.
+VISIBLE_W    = 304
+VISIBLE_H    = 165
+CAMERA_X_MAX = AREA_COLS*TILE_COLS*8 - VISIBLE_W
+CAMERA_Y_MAX = AREA_ROWS*TILE_ROWS*8 - VISIBLE_H
+
+; Where init_screen leaves the camera.  It starts at MAP_INIT_COL/MAP_INIT_ROW and scrolls left by a screen
+; (8*SCREEN_COLS = 320 pixels = 13 1/3 tiles), which lands it here.  Not derived from MAP_INIT: the sub-tile offsets
+; TILE_COL/TILE_ROW come into it too, so this is measured, and it is what calibrates the camera against the picture.
+CAMERA_X_INIT = 351
+CAMERA_Y_INIT = 49
+
+; The clamp only ever steps by SCROLL_SPEED from here, so at speed 2 the camera keeps CAMERA_*_INIT's parity.
+; +scroll_towards_max in scroll.acme stops a step short of a bound rather than past it, so a bound of the other parity costs one pixel of
+; map at that edge and never shows one pixel outside it.
+
+!if CAMERA_X_INIT > CAMERA_X_MAX {
+    !error "CAMERA_X_INIT (", CAMERA_X_INIT, ") starts outside CAMERA_X_MAX (", CAMERA_X_MAX, ")"
+}
+!if CAMERA_Y_INIT > CAMERA_Y_MAX {
+    !error "CAMERA_Y_INIT (", CAMERA_Y_INIT, ") starts outside CAMERA_Y_MAX (", CAMERA_Y_MAX, ")"
+}
+; The map has to fit in the space lib/mem.acme reserves for it ...
+!if AREA_COLS*AREA_ROWS > TILE_COLOR - TILE_MAP {
+    !error "the map is ", AREA_COLS*AREA_ROWS, " bytes but only ", TILE_COLOR-TILE_MAP, " are reserved at TILE_MAP"
+}
+; ... and the wrap_add/wrap_sub masks that confine a cursor to it are single ANDs,
+; so its page count has to be a power of two
+!if AREA_COLS*AREA_ROWS % 256 != 0 or MAP_PAGES & (MAP_PAGES-1) != 0 {
+    !error "the map is ", AREA_COLS*AREA_ROWS, " bytes; it must be a power-of-two number of whole pages"
+}
+!if MAP_INIT_COL >= AREA_COLS or MAP_INIT_ROW >= AREA_ROWS {
+    !error "the initial map cursor (", MAP_INIT_COL, ",", MAP_INIT_ROW, ") is outside the map"
+}
+; Two disjoint sets share the eight hardware sprites.
+;
+; PANEL_SPRITES sit on one raster row in the black FLD/crunch band, one hardware
+; sprite each, single colour -- meant for hitpoints, weapons, text.  They must
+; share a y: the 44 cycle crunch path in raster.acme is 63-19, i.e. all eight
+; DMA-active across the whole band.
+;
+; SPRITES are the world sprites below that, two hardware sprites each (a hires
+; over a multicolour one) multiplexed over SPRITE_SLOTS pairs.  SPRITES = 0
+; compiles out both sets.
+SPRITES       = 16 ; world sprites; must be SPRITE_SLOTS * 4, see SPRITE_ZONES_MAX
+PANEL_SPRITES = 8  ; one per hardware sprite, so all of them
+SPRITE_SLOTS  = 4  ; hardware sprite pairs available to the multiplexer
+SPRITE_HEIGHT = 21 ; raster lines a sprite covers; a slot is busy this long
+AGSP_END = 75 ; last line of the 25 line AGSP region; measured, see CLAUDE.md
+
+; The panel row fills the visible part of the FLD/crunch band exactly, and there is only one y
+; that does it.  A sprite at y displays y+1 .. y+21, so:
+;
+;   y = AGSP_END - SPRITE_HEIGHT     its last line is the band's last line -- one line higher and
+;                                    the 44 cycle path in raster.acme would be timing band lines
+;                                    that have no sprites on them
+;   y = VERTICAL_BORDER_TOP - 1      its first line is the first line that is visible at all -- one
+;                                    line lower and the top of the panel is eaten by the border
+;
+; Both give 54, because the band's visible part (VERTICAL_BORDER_TOP .. AGSP_END) is 21 lines and a
+; sprite is 21 lines: it fits with no margin either side.  Asserted below, since the equality is
+; what the alignment means and drifts silently otherwise.
+;
+; This is also as low as the panel can go, but going low buys no world sprite travel: what gates
+; the world sprites is SPRITE_MULTIPLEX_START, the soft scroll release, and that cannot move -- see
+; the note in scroll.acme.  What it does buy is the panel no longer hanging six lines into the map.
+SPRITES_TOP_Y = AGSP_END - SPRITE_HEIGHT ; 54, the panel row, inside the FLD/crunch band
+PANEL_Y       = SPRITES_TOP_Y ; compile time, so all eight panel sprites cannot help but share it
+SPRITE_FLOOR  = SPRITES_TOP_Y + SPRITE_HEIGHT + 1 ; first line a world sprite can use
+
+; A sprite must still be placeable at the very bottom of the window or it pops
+; into view instead of sliding out of the border.  Two separate lines matter:
+; SPRITES_MAX_Y is where the multiplexer stops trying to reuse a slot, and
+; LAST_IRQ_LINE is where last_irq takes the hardware back for the panel row --
+; a sprite whose raster line has not been reached by then never gets latched.
+DISPLAY_BOT      = VERTICAL_BORDER_BOT - 1 ; last line before the bottom border
+LAST_IRQ_LINE    = 242 ; last_irq takes the hardware back here for the panel row
+SPRITES_MAX_Y    = 229 ; multiplexer gives up past this line
+; The tileset is per area, so this is the area's capacity and not how many tiles are drawn: the demo area uses 74 of it.
+; It is also the stride of every plane in colors/screen/pixels.bin, which is why 128 rather than a number that merely fits:
+; a tile index reaches TILES-1, so aligning each plane to TILES keeps it inside one page and the copy_tile_char loads
+; never pay the abs,x page-crossing cycle.
+; Changing it means re-striding all three files, which the size assertions in engine.acme will catch you forgetting.
+TILES            = 128
+
+; The shared %00, and a property of the area rather than of the engine.  It wants to be the colour the area is mostly
+; made of, not black, for two reasons that both come from a char cell having only three colours of its own:
+;   - a tile using nothing but %00 and %11 cannot be spoiled by the sprite pointers in the screen ring, and a flat
+;     field-plus-outline tile is exactly that.  Black as %00 makes that pairing black-plus-one, which is no use on
+;     grass, so the immunity goes unused; the field colour makes it the normal case.
+;   - two terrains can meet inside one cell.  Grass costing two colours and dirt two is four, and no transition
+;     between them is drawable at all; with the field colour free, it is three.
+; See assets/tilesets/forest.tileset, which is drawn against this; export checks the two agree.
+AREA_BACKGROUND  = GREEN
+
+; copy_tile_char reads one byte per plane with abs,x and x is the tile index, so a plane that straddles a page boundary
+; costs an extra cycle on every read past the boundary -- ten such reads per char.
+; Measured at ~50 cycles a frame on the demo area's tile mix, and 2 raster lines on the worst frame of a sustained diagonal.
+; Every plane base being a multiple of TILES rules it out.
+; Check it rather than trust the layout: getting it wrong costs cycles silently, in code whose timing comments still look right.
+!set TILE_PLANE_CROSSINGS = 0
+!macro check_tile_plane .base {
+    !if ((.base) & $ff) + TILES-1 > $ff {
+        !set TILE_PLANE_CROSSINGS = TILE_PLANE_CROSSINGS + 1
+    }
+}
+!for .char, 0, TILE_COLS*TILE_ROWS-1 {
+    +check_tile_plane TILE_COLOR  + .char*TILES
+    +check_tile_plane TILE_SCREEN + .char*TILES
+    !for .row, 0, 7 {
+        +check_tile_plane TILE_PIXELS + (.char*8 + .row)*TILES
+    }
+}
+!if TILE_PLANE_CROSSINGS != 0 {
+    !error TILE_PLANE_CROSSINGS, " of the ", TILE_COLS*TILE_ROWS*10, " tileset planes cross a page boundary; TILES (", TILES, ") must be a power of two and TILE_COLOR/TILE_SCREEN/TILE_PIXELS multiples of it"
+}
+; The multiplexer degrades in powers of two: SPRITE_ZONES_MAX sprites per slot when
+; nothing clusters, then half of them on alternate frames, then a quarter on
+; every fourth frame.  See "sprite scheduling" in raster.acme.
+SPRITE_ZONES_MAX = SPRITES / SPRITE_SLOTS
+
+; The SCREEN_ROWS rows of screen matrix have to end exactly where the border comes
+; on, or the bottom row is either cut off or scrolled in under the border.  That
+; the two agree is a coincidence of FIRST_BADLINE and SCREEN_ROWS and not a
+; derivation, so say so out loud.  The debug build runs RSEL set and a taller
+; window, and does not have to line up.
+!if (CTRL_Y_INVALID & VIC_RSEL) = 0 {
+  !if DISPLAY_BOT != FIRST_BADLINE + 8*SCREEN_ROWS - 2 {
+    !error "the ", SCREEN_ROWS, " rows from FIRST_BADLINE (", FIRST_BADLINE, ") end at ", FIRST_BADLINE + 8*SCREEN_ROWS - 2, ", but the bottom border starts at ", VERTICAL_BORDER_BOT
+  }
+}
+
+!if SPRITES != 0 {
+    ; a sprite at y displays y+1 .. y+21, so it is the *first displayed* line that
+    ; has to clear the border, not y itself
+    !if SPRITES_TOP_Y + 1 < VERTICAL_BORDER_TOP {
+        !error "SPRITES_TOP_Y (", SPRITES_TOP_Y, ") puts the panel's first line above the first visible line (", VERTICAL_BORDER_TOP, ")"
+    }
+    ; The panel is meant to fill the band's visible part exactly, so the bound above should be met
+    ; with equality.  Only in the shipped display: the debug build runs RSEL set and a taller window,
+    ; where the border opens four lines earlier and nothing lines up.
+    !if (CTRL_Y_INVALID & VIC_RSEL) = 0 {
+        !if SPRITES_TOP_Y + 1 != VERTICAL_BORDER_TOP {
+            !error "the panel's first line is ", SPRITES_TOP_Y+1, " but the first visible line is ", VERTICAL_BORDER_TOP, "; the band's visible part is ", AGSP_END-VERTICAL_BORDER_TOP+1, " lines and a sprite is ", SPRITE_HEIGHT
+        }
+    }
+    ; A world sprite going DMA-active inside the band would make the per-line steal
+    ; vary and mistime the whole AGSP, so the floor has to sit below the band ...
+    !if SPRITE_FLOOR <= AGSP_END {
+        !error "SPRITE_FLOOR (", SPRITE_FLOOR, ") is inside the AGSP band, which ends at ", AGSP_END
+    }
+    ; ... and the panel has to stay DMA-active all the way to the band's last line
+    !if SPRITES_TOP_Y + SPRITE_HEIGHT < AGSP_END {
+        !error "the panel row ends at ", SPRITES_TOP_Y + SPRITE_HEIGHT, ", above the band's last line ", AGSP_END
+    }
+    !if SPRITES % SPRITE_SLOTS != 0 {
+        !error "SPRITES (", SPRITES, ") must be a multiple of SPRITE_SLOTS (", SPRITE_SLOTS, ")"
+    }
+    !if SPRITE_ZONES_MAX != 4 {
+        !error "SPRITE_ZONES_MAX is ", SPRITE_ZONES_MAX, "; the 4/2/1 fallback chain assumes 4"
+    }
+    !if PANEL_SPRITES != 2 * SPRITE_SLOTS {
+        !error "PANEL_SPRITES (", PANEL_SPRITES, ") must cover all ", 2*SPRITE_SLOTS, " hardware sprites"
+    }
+}
+
+; Frames a copy is split over.  They must split SCROLL_ROWS/SCROLL_COLS exactly and fit in the 4/SCROLL_SPEED frames a
+; soft scroll leaves before the hard step; both asserted in tiles.acme.
+COPY_ROW_FRAMES = 2
+COPY_COL_FRAMES = 2

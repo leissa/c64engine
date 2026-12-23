@@ -124,7 +124,7 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
 
     Upper 4 bits are ignored, lower 4 bits are the color for `%11`.
 
-  Color `%00` (the shared background color) is `AREA_BACKGROUND` in `engine.acme`, green for the demo area.
+  Color `%00` (the shared background color) is `AREA_BACKGROUND` in `config.acme`, green for the demo area.
   It wants to be the color the area is mostly made of, because that leaves each cell's three own colors for detail.
   If you are generating your own tile data, it is advised to give priority to color number `%11`.
   In this way it is possible to reduce the problem of the sprite pointers overwriting the screen colors if certain

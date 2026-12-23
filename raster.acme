@@ -462,7 +462,7 @@ last_irq
 ;
 ; Hand the hardware back to the eight single-colour panel sprites for the top of
 ; the next frame.  They all sit on PANEL_Y, which is what keeps the crunch band's
-; 44 cycle path honest -- see the note at SPRITES in engine.acme.  VIC_SPRITE_MULTICOLOR
+; 44 cycle path honest -- see the note at SPRITES in config.acme.  VIC_SPRITE_MULTICOLOR
 ; goes to hires here and the multiplexer flips it back when it takes over.
 ;-------------------------------------------------------------------------------
 
@@ -471,7 +471,7 @@ last_irq
     !for .i, 0, PANEL_SPRITES-1 {
         sta VIC_SPRITE_0_Y + 2*.i
     }
-    ; the x positions and their 9th bits are immediates, split out of one list in engine.acme
+    ; the x positions and their 9th bits are immediates, split out of one list in sprites.acme
     +panel_x_row
     lda #PANEL_X_MSB
     sta VIC_SPRITE_X_MSB

@@ -386,6 +386,60 @@ BCC_OPCODE = $90
 }
 
 ;-------------------------------------------------------------------------------
+; wrap_inc/wrap_dec step a byte, wrap_add/wrap_sub a 16 bit lo/hi pair, modulo a power of two
+;-------------------------------------------------------------------------------
+
+!macro wrap_inc .addr, .increment, .modulus, .no_wrap {
+    lda .addr
+    clc
+    adc #.increment
+    and #.modulus-1 ; assumes 2^x = .modulus
+    sta .addr
+    bne .no_wrap
+}
+
+!macro wrap_dec .addr, .decrement, .modulus, .no_wrap {
+    lda .addr
+    sec
+    sbc #.decrement
+    and #.modulus-1 ; assumes 2^x = .modulus
+    sta .addr
+    bcs .no_wrap
+}
+
+!macro wrap_add .lo, .hi, .addend, .modulus {
+    clc
+
+    lda .lo
+    adc #(.addend % 256)
+    sta .lo
+!if .addend < 256 {
+    bcc +
+}
+    lda .hi
+    adc #(.addend / 256)
+    and #.modulus-1 ; assumes 2^x = .modulus
+    sta .hi
++
+}
+
+!macro wrap_sub .lo, .hi, .subtrahend, .modulus {
+    sec
+
+    lda .lo
+    sbc #(.subtrahend % 256)
+    sta .lo
+!if .subtrahend < 256 {
+    bcs +
+}
+    lda .hi
+    sbc #(.subtrahend / 256)
+    and #.modulus-1 ; assumes 2^x = .modulus
+    sta .hi
++
+}
+
+;-------------------------------------------------------------------------------
 ; assert
 ;-------------------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the camera clamp against the hardware: does the picture reach each edge of the area, and never past it?
 
-VISIBLE_W/VISIBLE_H and CAMERA_*_INIT in engine.acme are measured, and this is the measurement.
+VISIBLE_W/VISIBLE_H and CAMERA_*_INIT in config.acme are measured, and this is the measurement.
 
 `build DIR` writes a calibration area into DIR -- map.bin plus the three tileset files -- whose border ring is a
 different solid colour on each side: left RED, right CYAN, top YELLOW, bottom PURPLE, the interior LIGHT_GREY.
@@ -23,7 +23,7 @@ grey at the top, down-right CYAN on the right and PURPLE at the bottom.
 A wrapped colour first (CYAN on the left, RED on the right, PURPLE on top, YELLOW at the bottom) is the camera going
 past the map: the bound is too generous by that many pixels.
 An edge run shorter than the tile is map the clamp hides: at SCROLL_SPEED 2 one pixel of that is parity, not error --
-see the note at VISIBLE_W in engine.acme.
+see the note at VISIBLE_W in config.acme.
 The picture size is the left run plus the interior plus the right run on any one line.
 """
 import argparse

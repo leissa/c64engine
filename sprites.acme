@@ -1,0 +1,62 @@
+; The sprite tables, and the panel's X list that raster.acme's last_irq expands with +panel_x_row.
+; engine.acme places this at SPRITE_DATA.
+
+; ---- world sprites, SPRITES entries each -------------------------------------
+; sprite_y_init seeds SPRITE_Y in zero page; the rest are read in place.
+; SPRITE_X is half resolution -- the multiplexer does an asl and takes the msb from
+; the carry -- so one unit is two pixels.
+sprite_y_init
+    !by $64, $6c, $74, $7c, $88, $90, $98, $a0, $a8, $b0, $b8, $c0, $c8, $d0, $d8, $e0
+SPRITE_X
+    !by $50, $60, $70, $80, $10, $20, $30, $40, $50, $60, $70, $80, $10, $20, $30, $40
+SPRITE_COLOR_A
+    !by $04, $05, $06, $07, $08, $09, $0a, $0a, $0a, $0d, $0e, $0f, $00, $01, $02, $03
+SPRITE_COLOR_B
+    !by $0b, $0a, $09, $08, $07, $06, $05, $00, $00, $02, $01, $00, $0f, $0e, $0d, $0c
+SPRITE_FRAME
+    !by SPRITE_FRAMES_BASE+$08, SPRITE_FRAMES_BASE+$0a, SPRITE_FRAMES_BASE+$0c, SPRITE_FRAMES_BASE+$0e
+    !by SPRITE_FRAMES_BASE+$10, SPRITE_FRAMES_BASE+$12, SPRITE_FRAMES_BASE+$14, SPRITE_FRAMES_BASE+$00
+    !by SPRITE_FRAMES_BASE+$02, SPRITE_FRAMES_BASE+$1a, SPRITE_FRAMES_BASE+$1c, SPRITE_FRAMES_BASE+$1e
+    !by SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$06
+
+; ---- panel row, PANEL_SPRITES entries each -----------------------------------
+; One hardware sprite each, all on PANEL_Y -- which is a constant, not a table, so they cannot
+; help but share it.  They are written straight out by last_irq and never take part in the sort or
+; the multiplexer.  Only the colours and frames are tables; the X positions are the list below,
+; which the assembler splits into $d000 low bytes and the $d010 msb byte.
+; The X positions are a list, not a table: both the low byte that goes to $d000+2i and the 9th bit
+; that goes to $d010 come out of it here, at assembly time.  Same split the multiplexer does for
+; SPRITE_X -- asl and take the msb from the carry -- except SPRITE_X moves every frame and the panel
+; does not, so there is no reason to pay for the shift 8 times a frame.  Doing it here also means
+; there is no second table to keep in sync, and an immediate is 2 cycles against 4 for a load.
+;
+; A second panel layout goes here: one !if, two +panel_x_row bodies.
+!macro panel_x .i, .x {
+    !if .x > 511 {
+        !error "panel sprite ", .i, " sits at x ", .x, ", outside the 9 bits the VIC has"
+    }
+    !set PANEL_X_MSB = PANEL_X_MSB | ((.x >> 8) << .i)
+    lda #<.x
+    sta VIC_SPRITE_0_X + 2*.i
+}
+
+!macro panel_x_row {
+    !set PANEL_X_MSB = 0
+    +panel_x 0, 24
+    +panel_x 1, 48
+    +panel_x 2, 72
+    +panel_x 3, 96
+    +panel_x 4, 180
+    +panel_x 5, 204
+    +panel_x 6, 228
+    +panel_x 7, 252
+}
+
+PANEL_COLOR
+    !by $02, $02, $02, $07, $01, $01, $0d, $0d
+; The frames are the panel's live content -- the hitpoint or glyph each slot shows -- so they are the
+; one panel table last_irq has to read every frame.  That is why they live in zero page, seeded from
+; here the way sprite_y_init seeds SPRITE_Y.
+panel_frame_init
+    !by SPRITE_FRAMES_BASE+$00, SPRITE_FRAMES_BASE+$00, SPRITE_FRAMES_BASE+$00, SPRITE_FRAMES_BASE+$02
+    !by SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$06, SPRITE_FRAMES_BASE+$06

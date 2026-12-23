@@ -13,10 +13,10 @@ import itertools
 import numpy as np
 from PIL import Image
 
-AREA_COLS = AREA_ROWS = 32                  # AREA_COLS / AREA_ROWS in engine.acme
-TILE_COLS, TILE_ROWS = 3, 2                 # TILE_COLS / TILE_ROWS in engine.acme
+AREA_COLS = AREA_ROWS = 32                  # AREA_COLS / AREA_ROWS in config.acme
+TILE_COLS, TILE_ROWS = 3, 2                 # TILE_COLS / TILE_ROWS in config.acme
 TILE_CHARS = TILE_COLS * TILE_ROWS
-TILES = 128                                 # TILES in engine.acme -- the tileset's capacity
+TILES = 128                                 # TILES in config.acme -- the tileset's capacity
 
 MC_PER_CHAR = 4                             # multicolor pixels across one char
 ROWS_PER_CHAR = 8

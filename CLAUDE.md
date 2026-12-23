@@ -78,6 +78,31 @@ runtime, and must stay in sync with `lib/mem.acme`.
 
 ## Architecture
 
+### Source layout
+
+`engine.acme` is the link script: it sources everything else and places it — `*=` segments, the `!bin`s and the asserts
+on their sizes, the guard band, and the code-segment overflow `!error`.
+Read it top to bottom and you have the image's layout.
+
+| file                  | content                                                                                 |
+| --------------------- | --------------------------------------------------------------------------------------- |
+| `config.acme`         | tunables, everything derived from them, and the cross-module assertions; emits no bytes |
+| `sprites.acme`        | the world-sprite and panel tables, and `+panel_x_row`                                   |
+| `init.acme`           | the start-up code at `CODE_START`, and `+init_screen`                                   |
+| `scroll.acme`         | `SCROLL_*`, the sprite scrolling, and the camera clamp `+scroll_towards_*`              |
+| `joystick.acme`       | `JOYSTICK`: the stick read and the clamped scrolls it drives                            |
+| `raster.acme`         | the IRQ chain, the multiplexer and `last_irq`                                           |
+| `tiles.acme`          | `COPY_TILES`                                                                            |
+| `test/autopilot.acme` | `-DAUTOPILOT`/`-DSTICK_DIAGONALS`: the scripted sticks, the freeze and `AUTOPILOT_TBL`  |
+| `test/probe.acme`     | `-DHIDDEN_PROBE`: paints the screen ring to show which cells are visible                |
+| `lib/*.acme`          | hardware definitions, the memory map, and `std.acme`'s macro vocabulary                 |
+
+`init_screen` is a macro, instantiated by `engine.acme` after the modules, only because that is where it has always been
+emitted: moving code shifts everything behind it, and with it page crossings the cycle counts depend on.
+The split into these files was checked byte for byte — every build switch assembles to the same object as before — so a
+reorganisation like it should be too: `cmp` the `.obj` before and after, and only a change in emitted order needs
+`make budget`.
+
 ### Memory map — `lib/mem.acme`
 
 This file is the single source of truth for the _entire_ address space: zero-page variable allocation, code/data segment
@@ -190,7 +215,7 @@ Several areas, and moving between them, is a later problem — nothing in the tr
 stride, so a tile index lives at `TILE_MAP + row*AREA_COLS + col`.
 `engine.acme` asserts the file's size against `AREA_COLS*AREA_ROWS`, because a map of the wrong shape assembles happily
 and then scrolls garbage.
-It also asserts that the map is a power-of-two number of whole pages, which is what lets `wrap_add`/`wrap_sub` confine a
+`config.acme` asserts that the map is a power-of-two number of whole pages, which is what lets `wrap_add`/`wrap_sub` confine a
 cursor to it with a single `and` — see below.
 
 Two consequences worth having in mind before touching the copy or scroll code:
@@ -274,7 +299,7 @@ multiplexer. **Sharing one Y is mandatory**: the
 the FLD/crunch loop to carry a per-line cycle count.
 `PANEL_Y` is a compile-time constant rather than a table byte, which is what makes staggering them impossible rather
 than merely wrong — and saves the `lda` a cycle, since an immediate is 2 and an absolute load 4.
-**The X positions are a compile-time list, not a table.** `+panel_x_row` in `engine.acme` names one 9-bit X per sprite
+**The X positions are a compile-time list, not a table.** `+panel_x_row` in `sprites.acme` names one 9-bit X per sprite
 and the assembler splits each into the `$d000+2i` immediate and its bit of the `$d010` msb byte — the same
 asl-and-take-the-carry split the multiplexer does for `SPRITE_X`, except `SPRITE_X` moves every frame and the panel does
 not, so there is no reason to pay for the shift eight times a frame. Doing it at runtime instead would cost **+48
@@ -299,7 +324,7 @@ once the panel's two configurations are fixed.
 | `VERTICAL_BORDER_TOP - 1`             | 54    | lower: the top of the panel is eaten by the border                     |
 
 Both give 54 because the band's visible part — `VERTICAL_BORDER_TOP` (55) through `AGSP_END` (75) — is 21 lines and a
-sprite is 21 lines: it fits with no margin either side. `engine.acme` asserts the equality, guarded on RSEL, because the
+sprite is 21 lines: it fits with no margin either side. `config.acme` asserts the equality, guarded on RSEL, because the
 alignment is the intent and would drift silently otherwise; the debug build runs RSEL set, opens the border four lines
 earlier and lines up with nothing.
 
@@ -448,7 +473,7 @@ equal-sized so they can be reached by `base + n*SIZE` — all three are asserted
 `copy_tile_char` reads ten planes with `abs,x` indexed by the tile, and `abs,x` costs an extra cycle when `base_lo + X` crosses a page — so with the old `TILES` = 185 the planes sat at arbitrary offsets and most of those reads paid it.
 Every plane base being a multiple of a power-of-two `TILES` ≤ 128 makes the crossing impossible instead of merely unlikely.
 Measured, sustained diagonal, `SCROLL_SPEED` 2: the frame ended on raster line **46 before and 44 after**, i.e. it is what brought that workload back under the limit of 44.
-`engine.acme` asserts the alignment per plane, because getting it wrong costs cycles silently in code whose `; N` comments still look right.
+`config.acme` asserts the alignment per plane, because getting it wrong costs cycles silently in code whose `; N` comments still look right.
 
 Keep an eye on the code segment. It runs `$0885-$1e68` against `SONG_DATA` at `$2000` — about 400 bytes of headroom, after
 inlining the char copy cost ~360 and the page patching ~200, and `-DDEVELOP -DDEBUG` takes another ~100 — and
@@ -457,7 +482,7 @@ only _warns_ when the next segment starts inside this one, so an overflow silent
 by the song binary and shows up as a dead engine, not a build failure — `engine.acme` now turns that into an `!error`.
 `acme -v2` prints every segment's extent, which is the quickest way to re-check the margin.
 
-`init_screen` in `engine.acme` fills the initial screen by calling `SCROLL_L` + `COPY_TILES` in a loop rather
+`init_screen` in `init.acme` fills the initial screen by calling `SCROLL_L` + `COPY_TILES` in a loop rather
 than duplicating the copy logic. It only exercises the _row_ path, which makes it a good first check after touching
 `tiles.acme`: if the row copy is broken the screen comes up empty.
 
@@ -499,7 +524,7 @@ Two converters produce `.tiles`/`.bin` from images:
 `tools/ringcheck.py` reports which visible cells the sprite pointers can still spoil and which tiles are to blame —
 the art half of _The sprite pointers sit in the screen ring_ below.
 
-**`%00` is a property of the area**, `AREA_BACKGROUND` in `engine.acme`, and it wants to be the colour the area is
+**`%00` is a property of the area**, `AREA_BACKGROUND` in `config.acme`, and it wants to be the colour the area is
 mostly made of rather than black.
 A cell has only three colours of its own, so a free field colour is what makes a field-plus-outline tile immune to the
 sprite pointers and what leaves room for two terrains to meet inside one cell.
@@ -544,7 +569,7 @@ hand-edit it. Checked on the hardware for 344: with a two-colour interior tile, 
 screenshot are exactly the predicted runs on map rows 15 and 16, plus sprites.
 
 **Rotating the phase means moving the write cursors and the AGSP origin together.** `RING_INIT`, `PIXEL_INIT`,
-`HARD_X_INIT` and `HARD_Y_INIT` all derive from `RING_PHASE` in `engine.acme`, because the display starts at ring offset
+`HARD_X_INIT` and `HARD_Y_INIT` all derive from `RING_PHASE` in `config.acme`, because the display starts at ring offset
 `SCREEN_COLS*HARD_Y - HARD_X` while the cursors decide where the tiles are written: change one without the other and the
 picture comes up shifted by whole cells, permanently, since both then step in lockstep. The derivation is asserted to
 stay in `HARD_X` 0-39 and `HARD_Y` 0-25.
@@ -608,7 +633,7 @@ under `x64` too**, it is the more revealing of the two for this engine.
 `mkcart.py` mirrors the same layout from the other side and pads unused flash with `$ff`.
 Its `petscii()` reproduces the `EF-Name:` magic from section 6 as a plain case swap rather than a hardcoded byte blob.
 
-### Tunables — top of `engine.acme`
+### Tunables — `config.acme`
 
 `SCROLL_SPEED` is **not** a tunable any more: it is fixed at 2, four soft scroll steps per char, and the copy
 scheduling and the half-resolution `SPRITE_X` step both assume it.
@@ -629,7 +654,7 @@ ring_.
 it is the plane stride of the tile bins, so changing it means re-striding all three of them by hand — the sizes are asserted, so the build stops you rather than the screen.
 It also wants to stay a power of two with `TILE_COLOR`/`TILE_SCREEN`/`TILE_PIXELS` aligned to it; see _Tile copying_ for the two raster lines that hangs on.
 
-The sprite three are less free than they look, and the assertions in `engine.acme` say so: `SPRITES` must be **0 or
+The sprite three are less free than they look, and the assertions in `config.acme` say so: `SPRITES` must be **0 or
 exactly `4 * SPRITE_SLOTS`** (so 16 today) because the 4/2/1 thinning chain assumes `SPRITE_ZONES_MAX` is 4, and
 `PANEL_SPRITES` must be exactly `2 * SPRITE_SLOTS`, i.e. cover all eight hardware sprites. `SPRITES = 4` assembles as
 far as the `SPRITE_ZONES_MAX` check and then fails there — that is the assertion doing its job, not a bug.
@@ -682,7 +707,7 @@ how CI first reported 24 lines of headroom.
 scripting.
 
 `tools/regress.sh` builds `engine.acme` with `-DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n` at eight stop frames, runs each
-headless with `-jamaction 5` so a `jam` quits the emulator, and reports failures. `AUTOPILOT_TBL` (written by `+autopilot_table` in `joystick.acme`,
+headless with `-jamaction 5` so a `jam` quits the emulator, and reports failures. `AUTOPILOT_TBL` (written by `+autopilot_table` in `test/autopilot.acme`,
 placed at a fixed page outside the code segment by `lib/mem.acme`, because 256 bytes of test data in the code segment
 push a `-DAUTOPILOT` build past `SONG_DATA`) is the scripted stick: each direction alone, both diagonals, and three direction-reversal patterns — reversals matter
 because they re-seed the copy counter and jump the cursor to the opposite edge while a copy is still in flight.
@@ -945,7 +970,7 @@ What in there actually bears on this engine:
   `engine.acme` and `easyflash.acme` both assemble cleanly with it today, so it is available if that hand-written
   check ever needs replacing.
 - **`!align 255, 0` pads with `$ea`**, not with zero — the default fill is the NOP opcode (verified).
-  That is what the padding before `IRQ` in `raster.acme` and before the table in `joystick.acme` is made of, and what
+  That is what the padding before `IRQ` in `raster.acme` is made of, and what
   `-DDEBUG` counts as wasted bytes.
 - **`/` truncates because it is integer division**, unless one operand is a float (`Floats.txt`: `1/2*2` is 0,
   `1.0/2*2` is 1; `DIV` is always integer).

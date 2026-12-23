@@ -2,7 +2,7 @@
 #
 # Headless regression run for the engine.
 #
-# Builds engine.acme with -DAUTOPILOT (see joystick.acme) at a series of stop
+# Builds engine.acme with -DAUTOPILOT (see test/autopilot.acme) at a series of stop
 # frames, runs each one in VICE with no display, and reports:
 #
 #   * any `jam`, which under -DDEVELOP means the frame's work ran past LINE_0-1,

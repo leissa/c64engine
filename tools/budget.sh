@@ -2,7 +2,7 @@
 #
 # Measure the off-screen raster budget: the raster line the worst frame's last_irq finishes on.
 #
-# Builds engine.acme with -DSTICK_DIAGONALS (the stick cycles all four diagonals, see joystick.acme), -DDEVELOP (the
+# Builds engine.acme with -DSTICK_DIAGONALS (the stick cycles all four diagonals, see test/autopilot.acme), -DDEVELOP (the
 # overrun check that jams) and -DOVERRUN_LIMIT=t (that check's threshold) for every t in LO..HI, runs them all in
 # parallel for CYCLES million cycles each, and reports the lowest threshold that does not jam.
 # That is the line the worst frame ended on; the shipped check's limit is LINE_0-1 = 44, so a reading of 44 just

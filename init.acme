@@ -1,0 +1,209 @@
+; Start-up: the code at CODE_START, and init_screen.
+;
+; init_screen is a macro so that engine.acme can place it after the modules, where it has always been:
+; moving it would shift every module behind it and with them the page crossings their timing depends on.
+
+!zone {
+; Entered either from the BASIC starter above (DEVELOP builds) or by a jmp from the EasyFlash boot copier, which has
+; already placed all data in RAM and switched the cartridge off -- see easyflash.acme.
+
+;-------------------------------------------------------------------------------
+;   disable all basic, kernal and irq crap
+;-------------------------------------------------------------------------------
+
+    ; set empty interrupt routine
+    +set16 EMPTY_INTERRUPT, VECTOR_NMI
+    +set16 EMPTY_INTERRUPT, VECTOR_IRQ
+
+    ; disable IRQs
+    sei
+
+    ; disable ROMs
+    +set ALL_RAM_WITH_IO, RAM_ROM_SELECTION
+    +disable_timer_interrupts
+
+    lda #0
+    ; no IRQs
+    sta VIC_IRQ_CTRL
+    ; set timer A to 0
+    sta CIA2_TIMER_A_LO
+    sta CIA2_TIMER_A_HI
+
+    ; trigger timer A interrupt
+    +set %10000001, CIA2_INTERRUPT_CTRL
+    +set %00000001, CIA2_TIMER_A_CTRL
+
+    ; reset stack
+    ldx #$ff
+    txs
+
+    ; just clear this flag and never ever touch this again
+    cld
+
+    ; -> NMI is disabled as soon as EMPTY_INTERRUPT has been triggered since we will never ever ack NMI again
+    ; -> zero page completely free on this spot except for the special regs $00 and $01
+
+;-------------------------------------------------------------------------------
+;   setup VIC
+;-------------------------------------------------------------------------------
+
+    ; select VIC area: bank 3
+    lda #0; upper 6 bits must always be 0
+    sta CIA2_DATA_PORT_A
+
+    ; select screen bank 8, hires-bank 0
+    lda #%10000000
+    sta VIC_ADDRESS_SELECT
+
+    +set %10101010, VIC_SPRITE_MULTICOLOR
+    +set BROWN, VIC_SPRITE_MULTICOLOR_01
+    +set GREY,  VIC_SPRITE_MULTICOLOR_11
+    +set $ff, VIC_SPRITE_ENABLE
+
+;-------------------------------------------------------------------------------
+;   setup test stuff
+;-------------------------------------------------------------------------------
+
+    !if SPRITES > 0 {
+        ; sprite_y_init is already in ascending order, so SPRITE_ORDER starts out sorted
+        !for .i, 0, SPRITES-1 {
+            lda sprite_y_init + .i
+            sta SPRITE_Y + .i
+            lda #.i
+            sta SPRITE_ORDER + .i
+        }
+        ; the panel's frames live in zero page; the rest of its tables are read in place
+        !for .i, 0, PANEL_SPRITES-1 {
+            lda panel_frame_init + .i
+            sta PANEL_FRAME + .i
+        }
+        lda #0
+        sta SPRITE_PHASE
+!ifdef AUTOPILOT {
+        sta AUTOPILOT_FROZEN
+}
+        ; until the first last_irq has scheduled a frame, show nothing
+        sta SPRITES_SHOWN
+        ldx #$ff
+    } else {
+        ldx #0
+    }
+    stx VIC_SPRITE_ENABLE
+
+    ;---can be done at compile time?---
+    ldx #CTRL_Y_INVALID
+    stx CTRL_Y_INVALID_COPY
+
+    ldx #0
+    stx COL_COPY
+    stx ROW_COPY
+    stx SCROLL_LAST_VERTICAL
+    stx SCROLL_LAST_HORIZONTAL
+
+    ; The border stays black whatever the area's %00 is; the AGSP band does too, because invalid bitmap mode 2
+    ; renders every bit pair black regardless of $d021 (vic-ii.txt 3.7.3.8).
+    ldx #AREA_BACKGROUND
+    stx VIC_BACKGROUND_0
+    ldx #BLACK
+    stx VIC_BORDER
+
+    ldx #TILE_COL_INIT
+    stx TILE_COL
+    ldx #TILE_ROW_INIT
+    stx TILE_ROW
+
+    ; both cursors are 16 bit offsets into the map; init_ptrs adds TILE_MAP
+    ldx #<MAP_INIT
+    stx COL_MAP_POS_LO
+    stx ROW_MAP_POS_LO
+    ldx #>MAP_INIT
+    stx COL_MAP_POS_HI
+    stx ROW_MAP_POS_HI
+
+    ; The screen and bitmap cursors are offsets into the ring, not zero: RING_INIT is what pairs
+    ; the map char above with the ring cell RING_PHASE asks for.  The colour cursor is derived
+    ; from the screen one per copy, so it follows on its own.
+    ldx #<RING_INIT
+    stx COL_SCREEN_POS_LO
+    stx ROW_SCREEN_POS_LO
+    ldx #>RING_INIT
+    stx COL_SCREEN_POS_HI
+    stx ROW_SCREEN_POS_HI
+    ldx #<PIXEL_INIT
+    stx COL_PIXEL_POS_LO
+    stx ROW_PIXEL_POS_LO
+    ldx #>PIXEL_INIT
+    stx COL_PIXEL_POS_HI
+    stx ROW_PIXEL_POS_HI
+    ;----------------------------------
+
+;-------------------------------------------------------------------------------
+;   setup sound
+;-------------------------------------------------------------------------------
+
+    lda #0       ; starting from 0
+    jsr INIT_SONG
+
+;-------------------------------------------------------------------------------
+;   initialize screen
+;
+;   Tile data is already in place:
+;   it is linked in below and, for the cartridge, copied from the EasyFlash banks into RAM before we were entered.
+;-------------------------------------------------------------------------------
+
+    jsr init_screen
+
+    ; init_screen is what establishes where the camera ends up: it scrolls left by
+    ; a full screen while filling it, so the window lands CAMERA_*_INIT into the area.
+    ; Measured by walking to each bound and checking the area's edge is reached
+    ; exactly -- see tools/camcheck.py and "The camera" in CLAUDE.md.
+    +set16 CAMERA_X_INIT, CAMERA_X_LO
+    +set16 CAMERA_Y_INIT, CAMERA_Y_LO
+
+;-------------------------------------------------------------------------------
+;   setup raster irq
+;-------------------------------------------------------------------------------
+
+    ; ack all interrupts which might have happend
+    +set $ff, VIC_IRQ_STATUS
+
+    +set16 IRQ, VECTOR_IRQ
+    +set_raster_line_9 LINE_0
+    +set 1, VIC_IRQ_CTRL
+    ; enable IRQs
+    cli
+
+    ; The spin loop below is 16 bytes, so aligning it keeps the +bcs inside one page and its 3
+    ; cycles at 3.  Before, that held only by luck of where the code above happened to end.
+!align 15, 0
+-
+    ; some 7 cycle garbage instructions
+    lda ($f0), y
+    lda ($f0, x)
+    lda ($f0), y
+    lda ($f0, x)
+    lda ($f0), y
+    sec     ; 2
+    +bcs    ; 3
+    jmp -
+}
+
+!macro init_screen {
+init_screen !zone {
+    lda #(8*SCREEN_COLS/SCROLL_SPEED % 256)
+    sta INIT_SCREEN_LO
+    lda #1+(8*SCREEN_COLS/SCROLL_SPEED / 256)
+    sta INIT_SCREEN_HI
+-
+    jsr SCROLL_L
+    jsr COPY_TILES
+    dec INIT_SCREEN_LO
+    bne -
+    lda #$ff
+    sta INIT_SCREEN_LO
+    dec INIT_SCREEN_HI
+    bne -
+
+    rts
+}
+}
