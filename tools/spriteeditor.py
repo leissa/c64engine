@@ -23,15 +23,24 @@ Sprite:      left paints the primary ink, right the secondary, Ctrl+click picks,
 Sprites:     drag selects a rectangle, which is edited as one picture; Ctrl+drag moves it.
              Ctrl+C / Ctrl+V copy and paste, colours included.  Right click for rename and clear.
              A slot's number is its place in the export: slot n is SPRITE_FRAMES_BASE + 2n in SPRITE_FRAME.
-Preview:     plays the selected sprites in order as an animation.
+Transform:   flips, shifts and rotates every selected sprite on its own.
+             A sprite is 24x21, so a quarter turn cuts off what lies outside the middle 21 columns.
+             Rotate by angle (R) shows the result while the angle is being set; turn the original once rather than
+             the result again, because every odd angle costs detail, most of all in the multicolour half.
+Animation:   plays the selected sprites in order; Space pauses, comma and full stop step.
+             Type the slots to play, such as 0 1 2 1, or switch Follow selection off, and the animation stays while
+             single frames are selected and drawn.
+             + names what is playing and keeps it in the set; from then on the fields edit that animation.
+             Moving sprites on the sheet renumbers every animation.  The export does not carry them.
 """
 import os
 import sys
 
 import numpy as np
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter
-from PySide6.QtWidgets import QFileDialog, QMessageBox, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
+                               QLineEdit, QMessageBox, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import c64area as ca
@@ -194,58 +203,318 @@ class SpriteEditor(kit.PixelEditor):
 
 
 # -------------------------------------------------------------------------------------------------------------
-# preview
+# animation
 # -------------------------------------------------------------------------------------------------------------
 
-class Preview(QWidget):
-    """The selected sprites one after the other, at a rate counted in PAL frames."""
+def parse_frames(text):
+    """The slots in a list like "0 1 2 1" or "0-3, 2"; a range may run backwards.  None if it is not one."""
+    out = []
+    for word in text.replace(",", " ").split():
+        ends = word.split("-")
+        if len(ends) > 2 or not all(e.isdecimal() and int(e) < cs.SLOTS for e in ends):
+            return None
+        a, b = int(ends[0]), int(ends[-1])
+        out += range(a, b + 1) if a <= b else range(a, b - 1, -1)
+    return out or None
 
-    class Screen(QWidget):
-        def __init__(self, preview):
-            super().__init__()
-            self.preview = preview
-            self.setMinimumSize(cs.HI_WIDTH * 6, cs.HEIGHT * 6)
 
-        def paintEvent(self, _):
-            p = QPainter(self)
-            win = self.preview.win
-            p.fillRect(self.rect(), QColor(*PAL[win.backdrop]))
-            rgb = win.sheet_rgb()
-            if rgb is None:
-                return
-            s = max(1, min(self.width() // cs.HI_WIDTH, self.height() // cs.HEIGHT))
-            w, h = cs.HI_WIDTH * s, cs.HEIGHT * s
-            slots = win.sheet.selected()
-            p.drawImage(QRectF((self.width() - w) // 2, (self.height() - h) // 2, w, h),
-                        kit.qimage(rgb[slots[self.preview.step % len(slots)]]))
+class Screen(QWidget):
+    """One sprite, as large as fits."""
 
     def __init__(self, win):
         super().__init__()
         self.win = win
+        self.slot = 0
+        self.setMinimumSize(cs.HI_WIDTH * 6, cs.HEIGHT * 6)
+
+    def show_slot(self, slot):
+        self.slot = slot
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(*PAL[self.win.backdrop]))
+        rgb = self.win.sheet_rgb()
+        if rgb is None:
+            return
+        s = max(1, min(self.width() // cs.HI_WIDTH, self.height() // cs.HEIGHT))
+        w, h = cs.HI_WIDTH * s, cs.HEIGHT * s
+        p.drawImage(QRectF((self.width() - w) // 2, (self.height() - h) // 2, w, h), kit.qimage(rgb[self.slot]))
+
+
+class Animation(QWidget):
+    """Plays a list of slots at a rate counted in PAL frames.
+
+    The list follows the sheet's selection until it is typed in or Follow is switched off, so that one frame can be
+    selected and drawn while the whole animation keeps playing.
+
+    `current` names one of the set's animations, or is None for a list that is only being tried out.
+    A named one lives in the set: the fields write to it as undo steps, and refresh() reads it back.
+    """
+    UNNAMED = "(not named)"
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.frames = [0]
         self.step = 0
-        self.screen = self.Screen(self)
+        self.current = None
+        self.pending = False                    # typed in the slot list, not yet written to the set
+
+        self.screen = Screen(win)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(lambda: self.advance(1))
+        self.play = self.button("", "Play or pause (Space)", self.toggle_play)
+        self.where = QLabel()
+        self.choice = QComboBox()
+        self.choice.setToolTip("The set's animations")
+        self.choice.setFocusPolicy(Qt.NoFocus)
+        self.choice.activated.connect(lambda i: self.choose(self.choice.itemData(i)))
         self.rate = QSpinBox()
-        self.rate.setRange(1, 100)
+        self.rate.setRange(1, cs.RATE_MAX)
         self.rate.setValue(8)
         self.rate.setPrefix("every ")
         self.rate.setSuffix(" frames")
+        self.rate.setToolTip("How long each sprite stays, in PAL frames of 1/50 s")
         self.rate.setFocusPolicy(Qt.ClickFocus)
-        self.rate.valueChanged.connect(lambda n: self.timer.setInterval(n * 20))
+        self.rate.setKeyboardTracking(False)    # a typed number counts once it is complete
+        self.rate.valueChanged.connect(self.rate_changed)
+        self.bounce = QCheckBox("Ping-pong")
+        self.bounce.setToolTip("Play forwards, then backwards")
+        self.bounce.setFocusPolicy(Qt.NoFocus)
+        self.bounce.toggled.connect(self.bounce_changed)
+        self.follow = QCheckBox("Follow selection")
+        self.follow.setToolTip("Off: keep playing these frames whatever is selected")
+        self.follow.setFocusPolicy(Qt.NoFocus)
+        self.follow.setChecked(True)
+        self.follow.toggled.connect(self.follow_changed)
+        self.list = QLineEdit()
+        self.list.setToolTip("The slots to play, in order: 0 1 2 1, or 0-3")
+        self.list.setFocusPolicy(Qt.ClickFocus)
+        self.list.textEdited.connect(self.typed)
+        self.list.returnPressed.connect(win.focus_canvas)
+        self.list.editingFinished.connect(self.finish)
+
         lay = QVBoxLayout(self)
         lay.addWidget(self.screen, 1)
-        lay.addWidget(self.rate)
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.advance)
-        self.timer.start(self.rate.value() * 20)
+        for widgets in ((self.choice, self.button("+", "Name this animation and keep it in the set", self.add),
+                         self.button("−", "Delete this animation", self.delete)),
+                        (self.button("⏮", "Previous frame (,)", lambda: self.single_step(-1)), self.play,
+                         self.button("⏭", "Next frame (.)", lambda: self.single_step(1)), self.where),
+                        (self.rate, self.bounce), (QLabel("Slots"), self.list), (self.follow,)):
+            row = QHBoxLayout()
+            for w in widgets:
+                row.addWidget(w, 1 if w in (self.list, self.where, self.choice) else 0)
+            lay.addLayout(row)
+        self.set_playing(True)
+        self.show_names()
+        self.show_frames()
 
-    def advance(self):
-        self.step += 1
-        if len(self.win.sheet.selected()) > 1:
-            self.screen.update()
+    def button(self, text, tip, slot):
+        b = QToolButton()
+        b.setText(text)
+        b.setToolTip(tip)
+        b.setFocusPolicy(Qt.NoFocus)
+        b.clicked.connect(lambda _=False: slot())
+        return b
 
-    def restart(self):
+    # --- the frames ----------------------------------------------------------------------------------------
+
+    def sequence(self):
+        """The slots in playing order, once round."""
+        return self.frames + self.frames[-2:0:-1] if self.bounce.isChecked() else self.frames
+
+    def follow_changed(self, on):
+        if on:
+            self.current = None                 # the selection must not overwrite a named animation
+            self.show_names()
+            self.selection_changed()
+
+    def selection_changed(self):
+        if self.follow.isChecked():
+            self.frames = self.win.sheet.selected()
+            self.show_frames()
+            self.restart()
+
+    def typed(self, text):
+        frames = parse_frames(text)
+        self.list.setStyleSheet("" if frames else "color: #d03030")
+        self.pending = True
+        if frames:
+            self.follow.setChecked(False)
+            self.frames = frames
+            self.restart()
+
+    def finish(self):
+        """Take what is still being typed in the fields."""
+        self.rate.interpretText()
+        if self.pending:
+            self.pending = False
+            self.store("animation slots")
+        self.show_frames()
+
+    def show_frames(self):
+        """Write the list out, which also drops anything typed that is not one."""
+        self.list.setStyleSheet("")
+        self.list.setText(" ".join(map(str, self.frames)))
+
+    def refresh(self):
+        """The sprites changed, or an undo put other frames in the list."""
+        if self.current not in self.stored():
+            self.current = None
+        self.show_names()
+        if not self.pending:
+            if self.current is not None:
+                self.load(self.stored()[self.current])
+            self.show_frames()
+        self.advance(0)
+
+    # --- named animations ----------------------------------------------------------------------------------
+
+    def stored(self):
+        return self.win.sprites.animations if self.win.sprites else {}
+
+    def show_names(self):
+        self.choice.clear()                     # only activated is connected, which filling it does not emit
+        self.choice.addItem(self.UNNAMED, None)
+        for name in self.stored():
+            self.choice.addItem(name, name)
+        self.choice.setCurrentIndex(self.choice.findData(self.current) if self.current is not None else 0)
+
+    def load(self, animation):
+        """Put an animation into the fields without that counting as an edit."""
+        self.frames = list(animation["frames"])
+        for widget, put, value in ((self.rate, self.rate.setValue, animation["rate"]),
+                                   (self.bounce, self.bounce.setChecked, animation["pingpong"]),
+                                   (self.follow, self.follow.setChecked, False)):
+            widget.blockSignals(True)
+            put(value)
+            widget.blockSignals(False)
+        self.set_interval()
+
+    def value(self):
+        return {"frames": list(self.frames), "rate": self.rate.value(), "pingpong": self.bounce.isChecked()}
+
+    def store(self, text):
+        """Write the fields to the current animation, if it is a named one."""
+        if self.current is not None:
+            self.win.change(text, animations={**self.stored(), self.current: self.value()})
+
+    def choose(self, name):
+        self.finish()
+        self.current = name
+        if name is None:
+            self.follow.setChecked(True)
         self.step = 0
-        self.screen.update()
+        self.refresh()
+
+    def set_opened(self):
+        """Another set: start with its first animation, or with the selection if it has none."""
+        self.pending = False
+        self.choose(next(iter(self.stored()), None))
+
+    def add(self):
+        if self.win.sprites is None:
+            return
+        self.finish()
+        name = self.win.ask_name("Name animation", self.stored())
+        if name:
+            self.current = name
+            self.store("new animation")
+
+    def rename(self):
+        if self.current is None:
+            self.win.status("this animation has no name yet; + gives it one")
+            return
+        self.finish()
+        name = self.win.ask_name(f"Rename animation {self.current}", self.stored())
+        if name:
+            old, self.current = self.current, name
+            self.win.change("rename animation", animations={name if n == old else n: a
+                                                            for n, a in self.stored().items()})
+
+    def delete(self):
+        if self.current is None:
+            return
+        self.finish()
+        old, self.current = self.current, None
+        self.win.change("delete animation", animations={n: a for n, a in self.stored().items() if n != old})
+        self.win.status(f"deleted animation {old}; undo brings it back")
+
+    # --- playing -------------------------------------------------------------------------------------------
+
+    def advance(self, by):
+        sequence = self.sequence()
+        self.step = (self.step + by) % len(sequence)
+        self.screen.show_slot(sequence[self.step])
+        self.where.setText(f"{self.step + 1}/{len(sequence)}, slot {sequence[self.step]}")
+
+    def restart(self, *_):
+        self.step = 0
+        self.advance(0)
+
+    def set_interval(self):
+        if self.timer.interval() != self.rate.value() * 20:     # setting it restarts the timer, even to the same
+            self.timer.setInterval(self.rate.value() * 20)
+
+    def rate_changed(self, _):
+        self.set_interval()
+        self.store("animation speed")
+
+    def bounce_changed(self, _):
+        self.restart()
+        self.store("animation ping-pong")
+
+    def set_playing(self, on):
+        if on:
+            self.timer.start(self.rate.value() * 20)
+        else:
+            self.timer.stop()
+        self.play.setText("⏸" if on else "▶")
+
+    def toggle_play(self):
+        self.set_playing(not self.timer.isActive())
+
+    def single_step(self, by):
+        self.set_playing(False)
+        self.advance(by)
+
+
+# -------------------------------------------------------------------------------------------------------------
+# rotation
+# -------------------------------------------------------------------------------------------------------------
+
+class AngleDialog(QDialog):
+    """Asks for an angle; angleChanged fires while it is being set, for a live view."""
+    angleChanged = Signal(int)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Rotate")
+        self.slider = QSlider(Qt.Horizontal)
+        self.slider.setRange(-180, 180)
+        self.slider.setPageStep(15)
+        self.slider.setTickInterval(45)
+        self.slider.setTickPosition(QSlider.TicksBelow)
+        self.slider.setMinimumWidth(361)
+        self.spin = QSpinBox()
+        self.spin.setRange(-180, 180)
+        self.spin.setSuffix("°")
+        self.slider.valueChanged.connect(self.spin.setValue)
+        self.spin.valueChanged.connect(self.slider.setValue)
+        self.spin.valueChanged.connect(self.angleChanged)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        row = QHBoxLayout()
+        row.addWidget(self.slider, 1)
+        row.addWidget(self.spin)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("Clockwise, each selected sprite about its own centre:"))
+        lay.addLayout(row)
+        lay.addWidget(buttons)
+        self.spin.setFocus()
+        self.spin.selectAll()
 
 
 # -------------------------------------------------------------------------------------------------------------
@@ -267,13 +536,15 @@ class Window(kit.EditorWindow):
         self.inks = InkBar(self)
         self.colours = ColourBar(self)
         self.editor = SpriteEditor(self)
-        self.preview = Preview(self)
+        self.animation = Animation(self)
         self.setCentralWidget(self.editor)
+        for w in (self.editor, self.sheet):
+            w.setFocusPolicy(Qt.ClickFocus)     # takes the keyboard back from the animation's fields
 
         self.set_list = kit.DocumentList()
         self.set_list.picked.connect(self.set_selected)
         self.dock("Sprite sets", self.set_list, Qt.LeftDockWidgetArea)
-        self.dock("Preview", self.preview, Qt.LeftDockWidgetArea)
+        self.dock("Animation", self.animation, Qt.LeftDockWidgetArea)
         self.sheet_dock = self.dock("Sprites", self.sheet, Qt.RightDockWidgetArea)
         bars = QWidget()
         lay = QVBoxLayout(bars)
@@ -284,7 +555,7 @@ class Window(kit.EditorWindow):
 
         self.sheet.selectionChanged.connect(self.editor.update)
         self.sheet.selectionChanged.connect(self.update_bars)
-        self.sheet.selectionChanged.connect(self.preview.restart)
+        self.sheet.selectionChanged.connect(self.animation.selection_changed)
         self.inks.changed.connect(self.colours.update)
         self.inks.changed.connect(self.editor.update)
 
@@ -310,6 +581,11 @@ class Window(kit.EditorWindow):
         act(t, "Flip &horizontally", lambda: self.transform("flip", lambda a, wide: a[:, :, ::-1]), "H")
         act(t, "Flip &vertically", lambda: self.transform("flip", lambda a, wide: a[:, ::-1]), "V")
         t.addSeparator()
+        act(t, "Rotate 90° &clockwise", lambda: self.rotate(90), "]")
+        act(t, "Rotate 90° c&ounterclockwise", lambda: self.rotate(-90), "[")
+        act(t, "Rotate &180°", lambda: self.rotate(180))
+        act(t, "&Rotate by angle…", self.rotate_by_angle, "R")
+        t.addSeparator()
         # Sideways by a multicolour pixel, so both halves can follow.  What leaves on one side comes back on the other.
         for text, key, dy, dx in (("&Left", "Ctrl+Left", 0, -2), ("&Right", "Ctrl+Right", 0, 2),
                                   ("&Up", "Ctrl+Up", -1, 0), ("&Down", "Ctrl+Down", 1, 0)):
@@ -319,6 +595,16 @@ class Window(kit.EditorWindow):
         i = mb.addMenu("&Ink")
         for n, title in enumerate(INK_TITLES):
             act(i, title[0].upper() + title[1:], lambda _=False, n=n: self.inks.choose(n), str(n + 1))
+
+        n = mb.addMenu("&Animation")
+        act(n, "&Play or pause", lambda: self.animation.toggle_play(), "Space")
+        act(n, "P&revious frame", lambda: self.animation.single_step(-1), ",")
+        act(n, "&Next frame", lambda: self.animation.single_step(1), ".")
+        act(n, "Play the &selection", self.play_selection, "A")
+        n.addSeparator()
+        act(n, "N&ame animation…", lambda: self.animation.add(), "Ctrl+Shift+N")
+        act(n, "Rena&me animation…", lambda: self.animation.rename())
+        act(n, "&Delete animation", lambda: self.animation.delete())
 
         v = mb.addMenu("&View")
         self.act_mc = self.toggle(v, "&Multicolour half", "M", True)
@@ -334,16 +620,35 @@ class Window(kit.EditorWindow):
         self.set_list.fill({n: n for n in self.project.sets}, select)
 
     def set_selected(self, name):
+        self.animation.finish()         # into the set it belongs to
         self.sprites = self.project.sets[name]
         self.sheet_dock.setWindowTitle(f"Sprites — {name}")
         self.update_title()
         self.refresh()
+        self.animation.set_opened()
+
+    def save(self):
+        self.animation.finish()
+        super().save()
+
+    def closeEvent(self, e):
+        self.animation.finish()
+        super().closeEvent(e)
 
     def refresh(self, *_):
         self.sheet.refresh()
         self.editor.update()
-        self.preview.screen.update()
+        self.animation.refresh()
         self.update_bars()
+
+    def focus_canvas(self):
+        self.editor.setFocus()
+
+    def play_selection(self):
+        """Play what is selected now and keep it, so that the selection is free for drawing."""
+        self.animation.follow.setChecked(True)
+        self.animation.follow.setChecked(False)
+        self.animation.set_playing(True)
 
     def update_bars(self):
         self.inks.update()
@@ -412,22 +717,55 @@ class Window(kit.EditorWindow):
         if changes:
             self.push(text, changes)
 
-    def transform(self, text, fn):
-        """Apply fn(cells, width of a pixel) to both halves of every selected sprite, each on its own."""
+    def transformed(self, fn):
+        """Both halves with fn(cells, width of a pixel) applied to every selected sprite, each on its own."""
         s = self.sprites
-        if s is None:
-            return
         slots = self.sheet.selected()
         mc, hi = s.mc.copy(), s.hi.copy()
         mc[slots], hi[slots] = fn(s.mc[slots], 2), fn(s.hi[slots], 1)
-        self.change(text, mc=mc, hi=hi)
+        return {"mc": mc, "hi": hi}
+
+    def transform(self, text, fn):
+        if self.sprites is not None:
+            self.change(text, **self.transformed(fn))
+
+    def rotate(self, angle):
+        self.transform("rotate", lambda a, wide: cs.rotate(a, angle, wide))
+
+    def rotate_by_angle(self):
+        """Rotate with the result on the canvas while the angle is chosen, always from the original."""
+        s = self.sprites
+        if s is None:
+            return
+        original = s.mc, s.hi
+
+        def show(angle):
+            s.mc, s.hi = original
+            if angle:
+                turned = self.transformed(lambda a, wide: cs.rotate(a, angle, wide))
+                s.mc, s.hi = turned["mc"], turned["hi"]
+            self.refresh()
+
+        dialog = AngleDialog(self)
+        dialog.angleChanged.connect(show)
+        accepted = dialog.exec() == QDialog.Accepted
+        show(0)
+        if accepted:
+            self.rotate(dialog.spin.value())
 
     def move_slots(self, src, dst):
         s = self.sprites
         perm = ca.permutation_for_move(src, dst, cs.SLOTS)
         source = np.argsort(perm)
-        self.change("move sprites", mc=s.mc[source], hi=s.hi[source], colors=s.colors[source],
-                    names={perm[slot]: n for slot, n in s.names.items()})
+        # Animations go by slot too, so they move along, and an undo takes them back.
+        self.animation.finish()
+        moved = {n: {**a, "frames": [perm[slot] for slot in a["frames"]]} for n, a in s.animations.items()}
+        self.push("move sprites", [(s, "mc", s.mc.copy(), s.mc[source]), (s, "hi", s.hi.copy(), s.hi[source]),
+                                   (s, "colors", s.colors.copy(), s.colors[source]),
+                                   (s, "names", dict(s.names), {perm[slot]: n for slot, n in s.names.items()}),
+                                   (s, "animations", dict(s.animations), moved),
+                                   (self.animation, "frames", list(self.animation.frames),
+                                    [perm[slot] for slot in self.animation.frames])])
         self.status(f"moved {len(src)} sprite(s); SPRITE_FRAME in src/sprites.acme goes by slot")
 
     def copy_sprites(self):

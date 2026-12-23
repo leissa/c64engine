@@ -13,6 +13,8 @@ Their colours are not all the sprite's own:
 A set is `assets/sprites/<name>.sprites`, JSON: the two shared colours by name, and per used slot its own two colours,
 21 rows of 12 characters for the multicolour half -- `.` or the bit pair's value, 1, 2 or 3 -- and 21 rows of 24 for the
 overlay, `.` or `#`.
+It may also name animations: the slots to play in order, how many PAL frames each stays, and whether to play ping-pong.
+They are for the editor alone, the export does not carry them.
 Unlike a tileset it stores bit pairs, not colours: which pair a pixel is decides whose colour it follows, and that is
 the author's choice.
 
@@ -51,6 +53,8 @@ SLOTS = SHEET_COLS * SHEET_ROWS             # 96 frames, of the 111 that fit at 
 SHARED = {1: "SPRITE_MULTICOLOR_01", 3: "SPRITE_MULTICOLOR_11"}      # bit pair -> its constant in src/config.acme
 COLOR_MC, COLOR_HI = gfx.COLOR_NAMES.index("LIGHT_RED"), gfx.COLOR_NAMES.index("BLACK")     # a fresh slot's own two
 
+RATE_MAX = 100                              # PAL frames an animation can hold a sprite
+
 MC_CHARS, HI_CHARS = ".123", ".#"
 ATTR_MULTICOLOR, ATTR_OVERLAY = 0x80, 0x10  # SpritePad's flags in the 64th byte, over the colour
 
@@ -73,6 +77,39 @@ def _rows(rows, chars, width, where):
     return [[chars.index(ch) for ch in r] for r in rows]
 
 
+def _animation(d, where):
+    """Check an animation's entry and return it as SpriteSet.animations holds it."""
+    frames, rate, pingpong = (d.get(k) for k in ("frames", "rate", "pingpong")) if isinstance(d, dict) else [None] * 3
+    if not isinstance(frames, list) or not frames or any(type(f) is not int or not 0 <= f < SLOTS for f in frames):
+        raise FormatError(f"{where}: frames must be a list of slots, 0..{SLOTS - 1}")
+    if type(rate) is not int or not 1 <= rate <= RATE_MAX:
+        raise FormatError(f"{where}: rate is {rate!r}, not 1..{RATE_MAX}")
+    if type(pingpong) is not bool:
+        raise FormatError(f"{where}: pingpong is {pingpong!r}, not true or false")
+    return {"frames": frames, "rate": rate, "pingpong": pingpong}
+
+
+def rotate(cells, angle, wide):
+    """Turn each sprite of one half, (n, 21, width), clockwise by `angle` degrees; `wide` is its pixel width, 2 or 1.
+
+    Every pixel takes the nearest one of the original, measured in C64 pixels, so both halves stay registered.
+    What ends up outside the 24x21 box is lost, and the multicolour half drops detail at anything but a half turn.
+    A quarter turn is about the middle of a pixel, not of the box, which has an even width and an odd height:
+    that way it is exact for the overlay, and turning back restores whatever stayed inside.
+    """
+    angle %= 360
+    cx, cy = (HI_WIDTH - 1) / 2 if angle % 180 == 90 else HI_WIDTH / 2, HEIGHT / 2
+    y, x = np.mgrid[:HEIGHT, :HI_WIDTH // wide]
+    dx, dy = (x + 0.5) * wide - cx, y + 0.5 - cy
+    cos, sin = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+    sx = np.floor(np.round(dx * cos + dy * sin + cx, 6) / wide).astype(int)     # rounded: sin(180 deg) is not quite 0
+    sy = np.floor(np.round(dy * cos - dx * sin + cy, 6)).astype(int)
+    inside = (sx >= 0) & (sx < HI_WIDTH // wide) & (sy >= 0) & (sy < HEIGHT)
+    out = np.zeros_like(cells)
+    out[:, inside] = cells[:, sy[inside], sx[inside]]
+    return out
+
+
 class SpriteSet:
     def __init__(self, name, shared=(9, 12)):
         self.name = name
@@ -81,6 +118,7 @@ class SpriteSet:
         self.hi = np.zeros((SLOTS, HEIGHT, HI_WIDTH), dtype=np.uint8)     # 0 or 1
         self.colors = np.tile(np.array([COLOR_MC, COLOR_HI], dtype=np.uint8), (SLOTS, 1))      # %10, overlay
         self.names = {}
+        self.animations = {}                # name -> {"frames": [slot, ...], "rate": PAL frames each, "pingpong": bool}
 
     @property
     def path(self):
@@ -129,6 +167,8 @@ class SpriteSet:
                 out.names[slot] = sprite["name"]
             out.mc[slot] = _rows(sprite.get("multicolor_rows"), MC_CHARS, MC_WIDTH, f"{where}, multicolor_rows")
             out.hi[slot] = _rows(sprite.get("overlay_rows"), HI_CHARS, HI_WIDTH, f"{where}, overlay_rows")
+        for key, animation in d.get("animations", {}).items():
+            out.animations[key] = _animation(animation, f"{path}: animation {key}")
         return out
 
     def save(self, path=None):
@@ -143,6 +183,8 @@ class SpriteSet:
                 sprites[str(s)] = entry
         doc = {"format": FORMAT, "%01": gfx.COLOR_NAMES[self.shared[0]], "%11": gfx.COLOR_NAMES[self.shared[1]],
                "sprites": sprites}
+        if self.animations:
+            doc["animations"] = self.animations
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             json.dump(doc, f, indent=1)

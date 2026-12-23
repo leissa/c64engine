@@ -567,6 +567,8 @@ offers to rewrite that line; `forest` is drawn against `GREEN`.
 world sprites, each a multicolour half and the hires overlay in front of it.
 It stores **bit pairs, not colours**, unlike a tileset: which pair a pixel is decides whose colour it follows, and there
 is no encoder that could choose.
+A set also keeps named animations — slots, speed, ping-pong — which are for the editor's preview only:
+the export does not carry them and the engine has no notion of one.
 
 **`spr/<name>.raw` is export output**, written by the editor's Ctrl+E or `tools/c64sprite.py export <name>` and checked in
 like the area's `.bin` files; `make check-assets` compares them.
