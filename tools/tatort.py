@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Tatort, "crime scene": the tileset and area editor.
 
-It edits the engine's tilesets and areas, inside the constraints the C64 and the engine put on them.
+It edits the engine's tilesets and areas, and places the areas' actors, inside the constraints the C64 and the engine
+put on them.
 
   tools/tatort.py
 
 Everything it loads and saves is described in tools/c64area.py: tilesets in assets/tilesets/, areas in assets/areas/.
-Export (Ctrl+E) writes the current area into the four .bin files the build reads, and its %00 into area.acme.
+The actors' types are assets/actors.types, a text file described in tools/c64actor.py; it is read at start-up.
+Export (Ctrl+E) writes the current area into the four .bin files the build reads, its %00 into area.acme, its actors
+into placed.acme and the types into types.acme.
 
 What it enforces rather than leaves to the build:
 
@@ -26,21 +29,26 @@ What it shows rather than enforces:
 Map view:    left paints the tileset selection as a stamp, right picks the tile under the cursor, Ctrl+wheel zooms.
              View > Quadrant/octant guides (Q) cuts the area into halves and eighths, to find your way around it.
              View > Fit (F) scales the area to the pane and follows its size; zooming by hand turns it off.
+Actors:      A switches the map between tiles and actors.  Left places the type picked in the Actors list, or drags the
+             actor under the cursor; right picks its type and direction; R and Shift+R turn it, Del removes it.
+             An actor moves in steps of 2 pixels, the engine's unit.  An arrow shows where it is heading.
 Tileset:     drag selects a rectangle; Ctrl+drag moves it, renumbering every map that uses the tileset.
              Ctrl+C / Ctrl+V copy and paste the selection's pixels.  Right click for rename and clear.
 Tile editor: left paints the primary colour, right the secondary, Ctrl+click picks, Shift+click flood fills.
 """
+import copy
 import math
 import os
 import sys
 
 import numpy as np
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer
-from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen
+from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox, QScrollArea, QVBoxLayout, QWidget
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import c64gfx as gfx
+import c64actor as cact
 import c64area as ca
 import editorkit as kit
 from editorkit import PAL, qimage
@@ -59,10 +67,22 @@ REFUSED = QColor(255, 40, 40, 230)
 QUADRANT_PEN = QColor(255, 255, 255, 170)            # the guides that cut the area into halves ...
 OCTANT_PEN = QColor(255, 255, 255, 90)               # ... and eighths
 
+ACTOR_W, ACTOR_H = 24, 21                            # an actor's sprite in C64 pixels
+ACTOR_PEN = QColor(255, 255, 255, 230)               # the picked actor
+UNKNOWN_PEN = QColor(255, 64, 220, 230)              # an actor whose type does not exist
+
 
 def tiles_rgb(ts):
     """(TILES, 16, 24, 3): every tile at C64 resolution, multicolor pixels doubled."""
     return np.repeat(PAL[ts.px], 2, axis=2)
+
+
+def actor_image(colours):
+    """An actor type's picture for painting, or None."""
+    if colours is None:
+        return None
+    clear = colours == cact.CLEAR
+    return qimage(np.dstack([PAL[np.where(clear, 0, colours)], np.where(clear, 0, 255).astype(np.uint8)]))
 
 
 # -------------------------------------------------------------------------------------------------------------
@@ -81,6 +101,9 @@ class Project:
             if a.tileset not in self.tilesets:
                 raise ca.FormatError(f"area {a.name} uses tileset {a.tileset!r}, which does not exist")
         self.spoiled = ca.spoiled_cells(self.phase)
+        sets = cact.load_sets()
+        self.types = cact.load(sets)
+        self.pictures = {n: actor_image(t.picture(sets)) for n, t in self.types.items()}
 
     def areas_using(self, tileset):
         return [a for a in self.areas.values() if a.tileset == tileset]
@@ -246,6 +269,10 @@ class MapView(QWidget):
         self.image = None
         self.hover = None
         self.before = None
+        self.picked = None               # index into the area's actors
+        self.grab = None                 # while dragging it: the cursor's offset from its corner, in C64 pixels
+        self.actors_before = None
+        self.blink = {}
         self.setMouseTracking(True)
         self.resize_to_zoom()
 
@@ -318,12 +345,103 @@ class MapView(QWidget):
                 else:
                     p.setPen(QPen(POINTER_PEN, 1, Qt.DotLine))
                 p.drawRect(box)
-        if self.hover:
+        if self.win.act_show_actors.isChecked() or self.win.placing():
+            for i, a in enumerate(self.win.area.actors):
+                self.draw_actor(p, a, i == self.picked and self.win.placing())
+        if self.hover and not self.win.placing():
             r, c = self.hover
             r0, c0, r1, c1 = self.win.sheet.sel
             h, w = min(r1 - r0 + 1, AREA_ROWS - r), min(c1 - c0 + 1, AREA_COLS - c)
             p.setPen(QPen(QColor(255, 255, 255, 200), 1))
             p.drawRect(QRectF(c * TILE_W * z, r * TILE_H * z, w * TILE_W * z, h * TILE_H * z).adjusted(0, 0, -1, -1))
+
+    # --- actors --------------------------------------------------------------------------------------------
+
+    def draw_actor(self, p, actor, picked):
+        z = self.zoom
+        box = QRectF(actor["x"] * ca.ACTOR_UNIT * z, actor["y"] * ca.ACTOR_UNIT * z, ACTOR_W * z, ACTOR_H * z)
+        kind = self.win.project.types.get(actor["type"])
+        image = self.win.project.pictures.get(actor["type"])
+        if image is not None:
+            p.drawImage(box, image)
+        else:                            # one of the engine's test patterns, or a type that is gone
+            colours = [QColor(*PAL[c]) for c in kind.colors] if kind else [QColor(0, 0, 0), UNKNOWN_PEN]
+            p.fillRect(box, colours[0])
+            p.setPen(QPen(colours[1], max(1, z)))
+            p.drawRect(box)
+            p.drawLine(box.topLeft(), box.bottomRight())
+            p.drawLine(box.topRight(), box.bottomLeft())
+        if actor["dir"]:
+            dx = ("R" in actor["dir"]) - ("L" in actor["dir"])
+            dy = ("D" in actor["dir"]) - ("U" in actor["dir"])
+            n = math.hypot(dx, dy)
+            dx, dy = dx / n, dy / n
+            tip = box.center() + QPointF(dx, dy) * 17 * z
+            back, side = QPointF(dx, dy) * 5 * z, QPointF(-dy, dx) * 3 * z
+            p.setPen(QPen(QColor(0, 0, 0), 1))
+            p.setBrush(QColor(255, 255, 255))
+            p.drawPolygon(QPolygonF([tip, tip - back + side, tip - back - side]))
+            p.setBrush(Qt.NoBrush)
+        if picked:
+            p.setPen(QPen(ACTOR_PEN, 2))
+            p.drawRect(box.adjusted(-2, -2, 2, 2))
+
+    def actor_at(self, pos):
+        """The index of the actor under the cursor, the last drawn first, or None."""
+        x, y = pos.x() / self.zoom, pos.y() / self.zoom
+        for i, a in reversed(list(enumerate(self.win.area.actors))):
+            if 0 <= x - a["x"] * ca.ACTOR_UNIT < ACTOR_W and 0 <= y - a["y"] * ca.ACTOR_UNIT < ACTOR_H:
+                return i
+        return None
+
+    def actor_place(self, pos):
+        """Where the grabbed actor's corner goes for this cursor, in units, inside the area."""
+        return {axis: min(max(round((at / self.zoom - off) / ca.ACTOR_UNIT), lo), hi)
+                for axis, at, off, (lo, hi) in (("x", pos.x(), self.grab[0], ca.ACTOR_X_RANGE),
+                                                ("y", pos.y(), self.grab[1], ca.ACTOR_Y_RANGE))}
+
+    def press_actor(self, e):
+        actors, hit = self.win.area.actors, self.actor_at(e.position())
+        if e.button() == Qt.RightButton:
+            if hit is not None:
+                self.picked = hit
+                self.win.pick_type(actors[hit])
+            self.update()
+            return
+        if e.button() != Qt.LeftButton:
+            return
+        self.actors_before = copy.deepcopy(actors)
+        if hit is None:
+            if len(actors) >= ca.ACTORS_MAX:
+                self.actors_before = None
+                self.win.status(f"refused: an area holds {ca.ACTORS_MAX} actors")
+                return
+            self.grab = (ACTOR_W / 2, ACTOR_H / 2)
+            actors.append({"type": self.win.actor_type, **self.actor_place(e.position()), "dir": self.win.actor_dir})
+            hit = len(actors) - 1
+        else:
+            a = actors[hit]
+            self.grab = (e.position().x() / self.zoom - a["x"] * ca.ACTOR_UNIT,
+                         e.position().y() / self.zoom - a["y"] * ca.ACTOR_UNIT)
+        self.picked = hit
+        self.update()
+
+    def move_actor(self, e):
+        if self.actors_before is not None and e.buttons() & Qt.LeftButton:
+            self.win.area.actors[self.picked].update(self.actor_place(e.position()))
+            hit = self.picked
+        else:
+            hit = self.actor_at(e.position())
+        self.update()
+        self.win.status(self.win.describe_actor(hit), 0)
+
+    def picked_actor(self):
+        """The picked actor's index, if there is one: undo and the area list can take it away."""
+        if self.picked is not None and self.picked >= len(self.win.area.actors):
+            self.picked = None
+        return self.picked
+
+    # --- tiles ---------------------------------------------------------------------------------------------
 
     def stamp(self, r, c):
         area = self.win.area
@@ -337,6 +455,9 @@ class MapView(QWidget):
         hit = self.tile_at(e.position())
         if hit is None or self.win.area is None:
             return
+        if self.win.placing():
+            self.press_actor(e)
+            return
         if e.button() == Qt.RightButton:
             slot = int(self.win.area.map[hit])
             r, c = divmod(slot, SHEET_COLS)
@@ -346,6 +467,9 @@ class MapView(QWidget):
         self.stamp(*hit)
 
     def mouseMoveEvent(self, e):
+        if self.win.area is not None and (self.win.placing() or self.actors_before is not None):
+            self.move_actor(e)
+            return
         hit = self.tile_at(e.position())
         if hit != self.hover:
             self.hover = hit
@@ -374,6 +498,11 @@ class MapView(QWidget):
         if self.before is not None and (self.before != area.map).any():
             self.win.push("stamp", [(area, "map", self.before, area.map.copy())])
         self.before = None
+        if self.actors_before is not None and not e.buttons() & Qt.LeftButton:
+            before, self.actors_before = self.actors_before, None
+            if before != area.actors:
+                text = "place actor" if len(before) < len(area.actors) else "move actor"
+                self.win.push(text, [(area, "actors", before, copy.deepcopy(area.actors))])
 
     def wheelEvent(self, e):
         if e.modifiers() & Qt.ControlModifier:
@@ -414,6 +543,8 @@ class Window(kit.EditorWindow):
     def __init__(self, project):
         super().__init__(project)
         self.area = None
+        self.actor_type = next(iter(project.types))     # what a click places
+        self.actor_dir = ""
         self.clipboard = None
         self._codes = None
 
@@ -433,6 +564,10 @@ class Window(kit.EditorWindow):
         self.area_list = kit.DocumentList()
         self.area_list.picked.connect(self.area_selected)
         self.dock("Areas", self.area_list, Qt.LeftDockWidgetArea)
+        self.type_list = kit.DocumentList()
+        self.type_list.picked.connect(self.type_selected)
+        self.type_list.fill({n: f"{n}  ({t.leaving}, {t.routine}, {t.speed})" for n, t in project.types.items()})
+        self.actor_dock = self.dock("Actors", self.type_list, Qt.LeftDockWidgetArea)
         self.sheet_dock = self.dock("Tileset", self.sheet, Qt.RightDockWidgetArea)
         tile = QWidget()
         lay = QVBoxLayout(tile)
@@ -457,11 +592,16 @@ class Window(kit.EditorWindow):
         e = self.edit_menu()
         act(e, "&Copy tiles", self.copy_tiles, QKeySequence.Copy)
         act(e, "&Paste tiles", self.paste_tiles, QKeySequence.Paste)
-        act(e, "C&lear tiles to %00", self.clear_tiles, QKeySequence.Delete)
+        act(e, "C&lear tiles to %00, or remove the actor", self.delete_pressed, QKeySequence.Delete)
         act(e, "&Rename tile…", self.rename_tile, "F2")
 
         a = mb.addMenu("&Area")
         act(a, "&New area…", self.new_area, QKeySequence.New)
+
+        a.addSeparator()
+        self.act_place = toggle(a, "&Place actors instead of tiles", "A", False)
+        act(a, "&Turn actor right", lambda: self.turn_actor(1), "R")
+        act(a, "Turn actor &left", lambda: self.turn_actor(-1), "Shift+R")
 
         t = mb.addMenu("&Tileset")
         act(t, "&New tileset…", self.new_tileset)
@@ -472,6 +612,7 @@ class Window(kit.EditorWindow):
         self.act_pointers = toggle(v, "Sprite-&pointer cells", "P", True)
         self.act_grid = toggle(v, "Tile &grid", "G", False)
         self.act_guides = toggle(v, "&Quadrant/octant guides", "Q", False)
+        self.act_show_actors = toggle(v, "&Actors", "Shift+A", True)
         self.act_codes = toggle(v, "Mark %01/%10 pixels in the tile &editor", "C", False)
         v.addSeparator()
         self.act_fit = QAction("&Fit area to pane", self)
@@ -496,6 +637,7 @@ class Window(kit.EditorWindow):
 
     def area_selected(self, name):
         self.area = self.project.areas[name]
+        self.map.picked = None
         self.sheet_dock.setWindowTitle(f"Tileset — {self.area.tileset}")
         self.update_title()
         self.refresh()
@@ -533,6 +675,59 @@ class Window(kit.EditorWindow):
         m.addSeparator()
         m.addAction("Copy", self.copy_tiles)
         m.addAction("Paste", self.paste_tiles)
+
+    # --- actors --------------------------------------------------------------------------------------------
+
+    def placing(self):
+        return self.act_place.isChecked()
+
+    def type_selected(self, name):
+        self.actor_type = name
+
+    def pick_type(self, actor):
+        """Place more like this one."""
+        self.actor_dir = actor["dir"]
+        if actor["type"] in self.project.types:
+            self.type_list.setCurrentRow(sorted(self.project.types).index(actor["type"]))
+        self.status(f"picked {actor['type']}, {actor['dir'] or 'standing'}")
+
+    def describe_actor(self, i):
+        n = f"{len(self.area.actors)}/{ca.ACTORS_MAX} actors"
+        if i is None:
+            return f"{n}  — left places {self.actor_type}, {self.actor_dir or 'standing'}"
+        a = self.area.actors[i]
+        t = self.project.types.get(a["type"])
+        return (f"{n}  — actor {i}: {a['type']} at ({a['x']},{a['y']}), {a['dir'] or 'standing'}; "
+                + (f"speed {t.speed}, {t.leaving}, {t.routine}" if t else "there is no such type"))
+
+    def edit_actors(self, text, change):
+        """Apply change(list) to a copy of the area's actors as one undo step."""
+        after = copy.deepcopy(self.area.actors)
+        change(after)
+        self.push(text, [(self.area, "actors", copy.deepcopy(self.area.actors), after)])
+
+    def turn_actor(self, by):
+        """Turn the picked actor, or without one what the next click places; standing still is one of the turns."""
+        if self.area is None or not self.placing() or self.map.actors_before is not None:
+            return
+        i = self.map.picked_actor()
+        names = list(ca.DIRECTIONS)
+        now = self.actor_dir if i is None else self.area.actors[i]["dir"]
+        self.actor_dir = names[(names.index(now) + by) % len(names)]
+        if i is not None:
+            self.edit_actors("turn actor", lambda actors: actors[i].update(dir=self.actor_dir))
+        self.status(self.describe_actor(i), 0)
+
+    def delete_pressed(self):
+        if not self.placing():
+            self.clear_tiles()
+            return
+        if self.area is None or self.map.actors_before is not None:
+            return
+        i = self.map.picked_actor()
+        if i is not None:
+            self.map.picked = None
+            self.edit_actors("remove actor", lambda actors: actors.pop(i))
 
     # --- tileset operations --------------------------------------------------------------------------------
 
@@ -665,12 +860,19 @@ class Window(kit.EditorWindow):
         if self.area is None:
             return
         ts = self.tileset
+        unknown = cact.unknown_types(self.area, self.project.types)
+        if unknown:
+            QMessageBox.warning(self, "Export", "There is no actor type " + ", ".join(unknown)
+                                + ".  Add it to assets/actors.types, or remove these actors.")
+            return
         try:
             warnings = ca.export(self.area, ts)
+            cact.export(self.project.types)
         except ca.FormatError as e:
             QMessageBox.warning(self, "Export", str(e))
             return
-        self.status(f"exported area {self.area.name} to map.bin, colors.bin, screen.bin, pixels.bin, area.acme"
+        self.status(f"exported area {self.area.name} to map.bin, colors.bin, screen.bin, pixels.bin, area.acme, "
+                    "placed.acme, types.acme"
                     + ("; " + "; ".join(warnings) if warnings else ""))
 
 

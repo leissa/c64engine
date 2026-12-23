@@ -164,7 +164,7 @@
     ; enable IRQs
     cli
 
-    jmp MAIN_LOOP
+    jmp MAIN
 }
 
 !macro init_screen {

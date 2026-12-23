@@ -47,7 +47,7 @@ ROW_SCREEN_POS_LO_TMP = $1d
 ROW_SCREEN_POS_HI_TMP = $1e
 
 SEEN                 = $1f ; how many entries SEEN_ACTOR and SEEN_Y have
-;                      $20 free
+ACTIVE               = $20 ; how many actors are active, the hero included
 COL_PIXEL_POS_LO     = $21
 COL_PIXEL_POS_HI     = $22
 ROW_PIXEL_POS_LO     = $23
@@ -68,7 +68,7 @@ ROW_COPY               = $2e ; frames left in the row copy in flight, 0 = none
 SCROLL_LAST_VERTICAL   = $2f ; direction the last vertical scroll went, so a reversal can be spotted
 SCROLL_LAST_HORIZONTAL = $30 ; ... and the same for the horizontal axis
 SPRITE_COUNTER         = $31 ; display list position the multiplexer resumes its next irq at
-;                        $32   free
+NEAR_TOP               = $32 ; what is near the camera, see +set_near in actors.acme
 ; A zero page copy of config.acme's CTRL_Y_INVALID.
 ; The cycle exact code reads it instead of the immediate to spend one more cycle.
 CTRL_Y_INVALID_COPY    = $33
@@ -84,18 +84,24 @@ AGSP_MARK              = $3a ; -DAGSP_LIMIT only: raster line the AGSP region en
 ; In units of 2 pixels, which is what makes a byte per axis enough; see CAMERA_X_MAX in config.acme.
 CAMERA_X               = $3b
 CAMERA_Y               = $3c
-;                        $3d-$3f free
+NEAR_BOTTOM            = $3d
+NEAR_LEFT              = $3e
+NEAR_RIGHT             = $3f
 
-; The actors, indexed by actor 0..ACTORS-1; the rest of their tables is at ACTOR_DATA.
-ACTORS          = 32
-ACTOR_ORDER     = $40; - $5f, actors sorted by ACTOR_Y, maintained across frames
+; The active actors, indexed by actor 0..ACTORS-1; the rest of their tables is at ACTOR_FRAME.
+ACTORS          = 20; at most 24; each one costs main loop time, see "Measuring the main loop" in CLAUDE.md
+ACTOR_ORDER     = $40; - $5f, ACTIVE actors sorted by ACTOR_Y, maintained across frames, then the free ones
 ACTOR_Y         = $60; - $7f, world y in units of 2 pixels
 ACTOR_X         = $80; - $9f, world x in double units, 4 pixels
 ACTOR_X_ODD     = $a0; - $bf, the odd unit in bit 7
 
 ; The visible ones, while the main loop makes a display list out of them.
-SEEN_ACTOR      = $c0; - $df
-SEEN_Y          = $e0; - $ff, their screen line
+SEEN_ACTOR      = $c0; - $d7
+SETUP_DONE      = $d8; when the multiplexer is done with a sprite, while the list is checked
+;                 $d9 - $df free
+SEEN_Y          = $e0; - $f7, their screen line
+;                 $f8 - $ff free; -DHIDDEN_PROBE uses it
+!if ACTORS > 24 { !error "SEEN_ACTOR and SEEN_Y have room for 24 actors" }
 
 ; zero page: $0000 - $00ff
 ; cpu stack: $0100 - $01ff
@@ -128,9 +134,23 @@ SONG_DATA   = $2000; - $2fff,  4k
 ; engine.acme asserts map.bin is exactly that size, and follows it with the guard band: its first rows again.
 TILE_MAP    = $3000; - $33ff,  1k
 TILE_MAP_END = $3600;            the guard band ends below here: $3400 - $357f
-ACTOR_DATA   = $3600; - $36ff, the actor tables that are not in zero page
+; The active actors' tables that are not in zero page, by actor; nothing is linked here, init_actors and spawn_actor
+; fill them.
+ACTOR_FRAME   = $3600
+ACTOR_COLOR_A = $3620
+ACTOR_COLOR_B = $3640
+ACTOR_DIR     = $3660
+ACTOR_SPEED   = $3680
+ACTOR_PLACED  = $36a0; - $36bf, which placed actor it is; not for the hero
+ACTOR_ROUTINE_LO = $36c0; what steers it, see act_walk
+ACTOR_ROUTINE_HI = $36e0
 SPRITE_LISTS = $3700; - $37ff, the two display lists, see sprites.acme
-;             $3800 - $8fff, 22k  free
+; The area's actors, see actors.acme: four columns of PLACED_MAX, then the types, a byte per type in each column.
+PLACED_MAX      = 128
+PLACED_DATA     = $3800; - $3aff
+PLACED_DATA_END = $3b00
+PLACED_STATE    = $3b00; - $3b7f, not linked: 0 = waiting, 1 = active, or gone for good
+;             $3b80 - $8fff, 21k  free
 ; The area's tileset: TILES tiles of TILE_CHARS chars, one plane per char (per char and pixel row for the pixels),
 ; so char c of tile t is at TILE_COLOR + c*TILES + t.
 ; Each base is a multiple of TILES, which puts every plane inside a single page.

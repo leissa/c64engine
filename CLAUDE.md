@@ -63,7 +63,7 @@ one that `make` then considers up to date.
 `cartconv -c` validates the result).
 Tile data is `!bin`'d into the image at the `TILE_*` addresses, so there is no separate asset pipeline — adding a
 tile-data file means only picking an address in `lib/mem.acme` and a `!bin` in `engine.acme`.
-The area's files — `map.bin`, the `colors.bin`/`screen.bin`/`pixels.bin` tileset and `area.acme` with its `%00` — are
+The area's files — `map.bin`, the `colors.bin`/`screen.bin`/`pixels.bin` tileset and `area.acme` with its `%00`, `placed.acme` with its actors — are
 checked in as built, so there is nothing to run before a build.
 They are exported from `assets/areas/` and `assets/tilesets/` by `tools/tatort.py`, by hand and not by `make`; see
 _Tilesets and areas_.
@@ -127,7 +127,8 @@ Highlights:
 - VIC uses bank 3 (`$c000-$ffff`): bitmap at `$c000`, screen at `$e000`, sprite frames at `$e400`.
   Sprite pointers live at `SPRITE_PTR = SCREEN+$0400-8`.
 - The area's tileset is `TILE_COLOR`/`TILE_SCREEN` (768 bytes each) and `TILE_PIXELS` (`$9600-$adff`, 6k), each base a multiple of `TILES` — see _Tile copying_ for why that alignment is worth raster lines.
-  `$ae00-$bfff` is free and so is `$3600-$8fff` — `$3400-$357f` is the map's guard band, see _The camera_ — so RAM is not the constraint here; the code segment's ~1k against `SONG_DATA` is.
+  `$ae00-$bfff` is free and so is `$3b80-$8fff` — `$3400-$357f` is the map's guard band, see _The camera_, and the actors'
+  tables and the display lists are at `$3600-$3b7f` — so RAM is not the constraint here; the code segment's ~1k against `SONG_DATA` is.
   The 4k of RAM under the I/O area is part of the bitmap, so `tiles.acme` toggles `RAM_ROM_SELECTION` to `ALL_RAM` around pixel writes.
 - `$0200-$07ff` belongs to the cartridge boot: `EF_COPIER` (the relocated copier), `EF_TBL_RAM` (the chunk table,
   lifted out of bank 1 because the copier switches banks as it walks), `EAPI_RAM` (reserved, see below) and `EF_BUFFER`
@@ -217,7 +218,7 @@ Two consequences worth having in mind before touching the copy or scroll code:
   corners of the camera's range, 256 frames per diagonal.
 
 **An area _is_ four data files**: `map.bin` plus the tileset it indexes into — `colors.bin`, `screen.bin`, `pixels.bin` —
-and `area.acme`, the source file with its `AREA_BACKGROUND`.
+and two source files, `area.acme` with its `AREA_BACKGROUND` and `placed.acme` with its actors.
 They are what the engine loads, and they are export output of the `demo` area in `assets/areas/`, drawn with the
 `forest` tileset — see _Tilesets and areas_.
 The engine knows exactly one area; the editor already keeps several, and export picks which one the build gets.
@@ -236,8 +237,8 @@ One thing follows: **a map index means nothing outside its own area**, so nothin
 
 **The camera is real state**: `CAMERA_X`/`CAMERA_Y` in `lib/mem.acme`, and it is **the map position at the top left of
 what is visible, in units of 2 pixels**, the only step it ever takes, so a byte per axis is enough: 0-231 and 0-173.
-The map pixel is `2*CAMERA_X + CAMERA_X_ODD`; the odd pixel comes from the start position and never changes. It follows the hero, one
-unit a frame at most, within its bounds; see _Actors_.
+The map pixel is `2*CAMERA_X + CAMERA_X_ODD`; the odd pixel comes from the start position and never changes.
+It follows the hero, one unit a frame at most, within its bounds; see _Actors_.
 
 Because it is the visible picture's corner, the bounds are simply 0 and the map's size less `VISIBLE_W`×`VISIBLE_H`:
 every pixel of the area can be shown and no pixel outside it ever is. `VISIBLE_W` = 304 and `VISIBLE_H` = 165 are
@@ -358,6 +359,25 @@ start below the conversion: `SPRITE_LIST_Y` is in lines because the multiplexer 
 The conversion's offsets, `SCREEN_OFFSET_X`/`_Y`, derive from the camera's calibration and are checked pixel for pixel.
 Slow actors do not move every frame: `ACTOR_SPEED` is a pattern of 8 frames.
 
+**An actor is placed, and active only near the camera.** The area places up to `PLACED_MAX` (128) of them, and
+`+spawn_actors` gives one of the `ACTORS` (20) slots to each whose place comes within `NEAR_MARGIN` of the picture. It
+takes the slot back when the actor is further away than that. Actor 0 is the hero and never dropped.
+
+- What a dropped actor does is up to its type: `restart` at its place, `resume` where it was, or be `gone`.
+  `resume` writes position and direction back into the `PLACED_*` tables, so those are state, not constants.
+- Actors appear only outside the picture. One whose place is in the picture waits until the place is out of sight.
+- With all slots taken nobody is spawned, so a crowded place stays emptier than it was drawn.
+- `ACTOR_ORDER` holds the `ACTIVE` actors first and the free slots behind them.
+
+**The types are `assets/actors.types`**, a text table for all areas, edited by hand; `tools/c64actor.py` describes its
+columns and exports it as `types.acme`. Areas name types, so rows can move; the engine's numbers are the row's.
+**Where actors stand is part of the area** and edited in Tatort (`A`), whose Ctrl+E writes `placed.acme` and
+`types.acme`. Tatort reads the types at start-up and draws the test patterns, which only the engine has, as boxes.
+
+**A type's routine is `act_<name>` in `actors.acme`**, called once a frame for each active actor to set `ACTOR_DIR`; the
+main loop does the moving and turns it round at the edges. `act_walk` is 0: no routine, and no call. A new one needs only
+the label and a row using it, the tools find it by the label.
+
 **The logic runs in the main loop, not in an interrupt**, in the time the raster chain leaves over. `FRAME_READY` hands
 the camera step and the finished list to `last_irq` together, so the picture and its sprites cannot disagree. Logic that
 is late costs the game a step and never the raster timing. The code there must not use a 7 cycle instruction
@@ -368,7 +388,7 @@ insertion pass a frame is cheap. Sorting by screen y made one sprite leaving at 
 
 **The list is thinned until it fits, in the main loop.** A slot is busy for `SPRITE_HEIGHT` lines, so sprite _n_ of the
 list can only use slot `n % SPRITE_SLOTS` if it is that far below sprite `n-SPRITE_SLOTS`, _and_ the multiplexer has had
-`SPRITE_SETUP_LINES` for it after the one before. If not, the list takes every 2nd, 4th, 8th ... sprite in y order and
+`SPRITE_SETUP_LINES` for it after the one before, plus `SPRITE_ENTRY_LINES` if it had to wait for the slot. If not, the list takes every 2nd, 4th, 8th ... sprite in y order and
 the others on the following frames, by `SPRITE_PHASE`. Thinning **in y order, not by actor**, halves the density of a
 cluster instead of leaving its members to collide; `SPRITE_SLOTS` sprites always fit, so nothing ever vanishes.
 Leaving out the set-up time is what an earlier version did: with slots coming free together, sprites were skipped or
@@ -504,7 +524,7 @@ the tileset — so map bytes stay valid across tileset edits, which `mktiles`' p
 `tools/tatort.py`, the tile and area editor (PySide6), edits both.
 It refuses what the hardware cannot show — a fourth colour in a char cell — and outlines the
 sprite-pointer cells of `RING_PHASE`, in magenta where the tile placed there will blink.
-**The root `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin`/`area.acme` are export output**, written by the editor's Ctrl+E or
+**The root `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin`/`area.acme`/`placed.acme` are export output**, written by the editor's Ctrl+E or
 `tools/c64area.py export <area>`, and still checked in so the build needs no Python.
 Edit the area, not them: an edit to the exported files is lost on the next export.
 Exporting the `demo` area reproduces the checked-in files byte for byte, which is the test of the encoder.
@@ -533,7 +553,7 @@ sprite pointers and what leaves room for two terrains to meet inside one cell.
 A tileset records its `%00` and the `.bin` files do not, so every tool that writes them writes `area.acme` beside them;
 `forest` is drawn against `GREEN`.
 
-`assets/` is git-ignored except for `tilesets/`, `areas/`, `sprites/` and `tiles/*.tiles`, the only things in it that are inputs.
+`assets/` is git-ignored except for `tilesets/`, `areas/`, `sprites/`, `actors.types` and `tiles/*.tiles`, the only things in it that are inputs.
 
 ### Sprite sets — `tools/phantombild.py`
 
@@ -690,7 +710,7 @@ It also wants to stay a power of two with `TILE_COLOR`/`TILE_SCREEN`/`TILE_PIXEL
 
 `SPRITES` is only how many entries a display list has: 0, or up to 25, because two lists share a page.
 `PANEL_SPRITES` must be exactly `2 * SPRITE_SLOTS`, i.e. cover all eight hardware sprites.
-How many actors there are is `ACTORS` in `lib/mem.acme`, and what limits that is time in the main loop.
+How many actors can be active is `ACTORS` in `lib/mem.acme`, at most 24, and what limits that is time in the main loop.
 
 ## Conventions
 
@@ -714,8 +734,9 @@ make budget                               # worst frame's raster line, all four 
 make difftest DIFF_REF=HEAD               # rendering after long diagonal runs, against a revision or a tree
 ```
 
-- **`check-assets`**: `tools/c64area.py check`, and the checked-in `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin`/`area.acme`
-  are byte for byte what exporting the `demo` area gives, and `tools/c64sprite.py check` does the same for `spr/` — so an edit to one side that never reached the other fails.
+- **`check-assets`**: `tools/c64area.py check`, and the checked-in `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin`/`area.acme`/
+  `placed.acme` are byte for byte what exporting the `demo` area gives; `tools/c64sprite.py check` does the same for
+  `spr/` and `tools/c64actor.py check` for `types.acme` — so an edit to one side that never reached the other fails.
 - **`cartboot`**: `tools/cartboot.py` boots `engine.crt` under `x64` and checks the exit screenshot for the engine's
   black border and a picture in the middle. `x64`, because it is the emulator that shows boot-state bugs (see
   _Cartridge boot_).
@@ -743,7 +764,10 @@ line, so every threshold of `make budget` reads "error". `ci-deps.sh` passes `--
 **A CI-only jam may be VICE's random seed, not the runner.** Each run logs `Main: random seed was: 0x…`, and
 `-seed <value>` replays it exactly, so take the seed from the failing log before believing a jam can't be reproduced.
 That is how a start-up race in arming the first raster IRQ was found: about one boot in a hundred jammed at the
-`LINE_0` check, at every autopilot stop alike. When grepping those logs by hand, grep `Main CPU: JAM`: a bare `JAM`
+`LINE_0` check, at every autopilot stop alike. The seed does not always reproduce one, though. A second start-up race,
+the KERNAL's CIA1 timer firing between `sei` and masking it, was seen three times in some thousands of boots, never with
+the seed. Forcing it with a delay in that gap proved it; `+disable_timer_interrupts` now reads the register, which is what
+takes the request back. When grepping those logs by hand, grep `Main CPU: JAM`: a bare `JAM`
 also matches the `JAMAction=5` line of the resource dump.
 
 `https://github.com/martinpiper/ACME` looks like a git mirror and is not one: it is a diverged fork with Python
@@ -884,6 +908,7 @@ With `-DSTICK_DIAGONALS` over 200M cycles the answer is that **no sprite is ever
 Skipping is not the only way to be late. A sprite set up a line or two too late shows its first lines at its slot's old
 x, which only a picture gives away: compare exit screenshots with a render of the area and the predicted sprites, with
 rows of four sprites as close as the scheduler lets them. That is how `SPRITE_SETUP_LINES` = 2 was checked.
+`SPRITE_ENTRY_LINES` = 1 came from one frame in a few thousand, a sprite one line late, that no drop limit reports.
 
 ### Measuring the main loop
 
@@ -894,8 +919,8 @@ not ready in time, so the highest n that does not jam is the time left in the wo
 acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o ap.prg src/engine.acme
 ```
 
-With the 32 test actors that is 15, about 1000 cycles: moving, sorting and converting them takes most of what there is, so
-game logic beyond that needs fewer active actors or cheaper code.
+With 20 slots (`ACTORS`) and the 89 placed test actors that is 36, about 2300 cycles. The slot count decides it: before there
+were routines to call, 24 slots left 11, 20 left 37, 16 between 45 and 50, and 12 more than 60.
 Before any of it the worst frame left the main loop about 6000 cycles, with the sort and the scheduling still in
 `last_irq`.
 

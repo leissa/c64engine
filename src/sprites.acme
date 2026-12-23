@@ -36,10 +36,13 @@ SPRITE_FIRST_Y = SPRITE_MULTIPLEX_START + SPRITE_FIRST_MARGIN
   }
 }
 
-; Raster lines the multiplexer needs to set up one sprite.  Measured: 2 places every sprite in time, also when all four
-; slots come free on the same line, see "Measuring sprite placement" in CLAUDE.md.  The main loop thins a list that does not leave it that much, see +write_sprite_list.
+; Raster lines the multiplexer needs to set up one sprite, and on top of that once for every run of them, because the run
+; starts with an interrupt and may start on a bad line.  Measured, see "Measuring sprite placement" in CLAUDE.md.  The main loop thins a list that does not leave it that much, see +write_sprite_list.
 !ifndef SPRITE_SETUP_LINES {
 SPRITE_SETUP_LINES = 2
+}
+!ifndef SPRITE_ENTRY_LINES {
+SPRITE_ENTRY_LINES = 1
 }
 
 ; The columns of a list.  x is half resolution -- the multiplexer does an asl and takes the msb from the carry -- so one

@@ -11,6 +11,8 @@
 ; The colours and names that come with the exported art; emits no bytes either.
 !source "area.acme"
 !source "spr/hero.acme"
+!source "types.acme"
+!source "placed.acme"
 
 !source "src/config.acme"
 !source "src/test/autopilot.acme"
@@ -70,7 +72,7 @@ TILE_MAP_GUARD_ROWS = (SCROLL_ROWS-1)/TILE_ROWS + 1
     !error "map.bin plus its guard band runs to ", *, ", past TILE_MAP_END"
 }
 
-*=ACTOR_DATA
+*=PLACED_DATA
 +actor_data
 
 ; The tileset: one plane of TILES bytes per char, and -- for the pixels -- per char and pixel row.

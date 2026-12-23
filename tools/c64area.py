@@ -11,15 +11,17 @@ author's decision but the encoder's, and it is made at export exactly as tools/m
 A slot is a sheet position, 8 across like mktiles' sheet, and never moves unless the editor moves it.
 
 An area is `assets/areas/<name>.map`, the 1024 bytes of map.bin as they stand, plus `<name>.area`, JSON naming its
-tileset.
+tileset and listing its actors: a type out of assets/actors.types, the sprite's top left corner in units of 2 pixels, and
+the direction it starts in, `` to stand still.
 The map bytes are slots, so they are only meaningful against that one tileset.
 
 The engine still loads exactly one area from the repo root, so `export` is how an area gets into the build.
-Besides the .bin files it writes area.acme, which src/engine.acme sources: the tileset's %00 as AREA_BACKGROUND.
+Besides the .bin files it writes two that src/engine.acme sources: area.acme, the tileset's %00 as AREA_BACKGROUND, and
+placed.acme, the actors.
 
   tools/c64area.py import-tiles assets/tiles/forest.tiles --name forest   # a .tiles source becomes a tileset
   tools/c64area.py import-map map.bin --name demo --tileset forest        # a map.bin becomes an area
-  tools/c64area.py export demo                                            # the area -> *.bin and area.acme
+  tools/c64area.py export demo                                            # the area -> *.bin, area.acme, placed.acme
   tools/c64area.py check                                                  # every tileset and area, constraints only
 """
 import argparse
@@ -48,6 +50,15 @@ FREE_COLORS = 3                     # a char cell's own colours besides the shar
 import ringcheck                    # noqa: E402  (needs the sys.path above)
 
 MAP_COLS, MAP_ROWS = ringcheck.MAP_COLS, ringcheck.MAP_ROWS
+
+
+# Where an actor can be, in units: ACTOR_X_LIMIT and ACTOR_Y_* in src/actors.acme, which refuses an export beyond them.
+ACTOR_UNIT = 2                      # pixels
+ACTOR_X_RANGE, ACTOR_Y_RANGE = (0, 372), (4, 245)
+ACTORS_MAX = 128                    # PLACED_MAX in src/lib/mem.acme
+# clockwise, "" standing still
+DIRECTIONS = {"": "0", "U": "DIR_U", "UR": "DIR_U + DIR_R", "R": "DIR_R", "DR": "DIR_D + DIR_R", "D": "DIR_D",
+              "DL": "DIR_D + DIR_L", "L": "DIR_L", "UL": "DIR_U + DIR_L"}
 
 
 class FormatError(Exception):
@@ -281,10 +292,28 @@ def permutation_for_move(src, dst, slots=TILES):
 # areas
 # -------------------------------------------------------------------------------------------------------------
 
+def type_symbol(name):
+    """What the engine calls an actor type's number."""
+    return "ACTOR_TYPE_" + name.upper()
+
+
+def check_actor(d, where):
+    """An actor's entry, if it is a good one.  Whether its type exists is for tools/c64actor.py to say."""
+    if not isinstance(d, dict) or set(d) != {"type", "x", "y", "dir"} or not isinstance(d["type"], str):
+        raise FormatError(f"{where}: an actor has a type, x, y and dir")
+    for axis, (lo, hi) in (("x", ACTOR_X_RANGE), ("y", ACTOR_Y_RANGE)):
+        if type(d[axis]) is not int or not lo <= d[axis] <= hi:
+            raise FormatError(f"{where}: {axis} is {d[axis]!r}, not {lo}..{hi}")
+    if d["dir"] not in DIRECTIONS:
+        raise FormatError(f"{where}: dir is {d['dir']!r}, not one of {', '.join(map(repr, DIRECTIONS))}")
+    return d
+
+
 class Area:
-    def __init__(self, name, tileset, tiles=None):
+    def __init__(self, name, tileset, tiles=None, actors=()):
         self.name = name
         self.tileset = tileset
+        self.actors = [dict(a) for a in actors]     # {"type", "x", "y", "dir"}, in the order of the engine's table
         self.map = (np.zeros((AREA_ROWS, AREA_COLS), dtype=np.uint8) if tiles is None
                     else np.asarray(tiles, dtype=np.uint8).reshape(AREA_ROWS, AREA_COLS).copy())
 
@@ -311,14 +340,28 @@ class Area:
             raise FormatError(f"{map_path}: {data.size} bytes, an area is {AREA_ROWS * AREA_COLS}")
         if data.max() >= TILES:
             raise FormatError(f"{map_path}: tile {data.max()} is past the tileset's {TILES} slots")
-        return cls(name, d["tileset"], data)
+        actors = d.get("actors", [])
+        if not isinstance(actors, list) or len(actors) > ACTORS_MAX:
+            raise FormatError(f"{path}: actors must be a list of at most {ACTORS_MAX}")
+        return cls(name, d["tileset"], data, [check_actor(a, f"{path}: actor {i}") for i, a in enumerate(actors)])
 
     def save(self):
         os.makedirs(AREA_DIR, exist_ok=True)
         with open(self.path, "w") as f:
-            json.dump({"format": FORMAT, "tileset": self.tileset}, f, indent=1)
-            f.write("\n")
+            # an actor a line, which json.dump cannot do
+            f.write(f'{{\n "format": {FORMAT},\n "tileset": {json.dumps(self.tileset)}')
+            if self.actors:
+                f.write(',\n "actors": [\n  ' + ",\n  ".join(map(json.dumps, self.actors)) + "\n ]")
+            f.write("\n}\n")
         self.map.tofile(self.map_path)
+
+    def source(self):
+        """placed.acme."""
+        lines = ["; Generated with map.bin: edit the area in tools/tatort.py and export it.", "; The area's actors.",
+                 f"PLACED = {len(self.actors)}", "!macro placed_table .field {"]
+        lines += [f"    +placed .field, {a['x']}, {a['y']}, {type_symbol(a['type'])}, {DIRECTIONS[a['dir']]}"
+                  for a in self.actors]
+        return "\n".join(lines + ["}"]) + "\n"
 
     def blinking(self, tileset, phase):
         """{(mc, mr): (sprite, visible, blinks)} for every sprite-pointer cell of this area."""
@@ -373,6 +416,8 @@ def export(area, tileset, root=ROOT):
     pixels, screen, color, _ = tileset.encode()
     gfx.write_tileset(root, pixels, screen, color, tileset.bg)
     area.map.tofile(os.path.join(root, "map.bin"))
+    with open(os.path.join(root, "placed.acme"), "w") as f:
+        f.write(area.source())
     return engine_constants()["mismatches"]       # the repo's, wherever the files went
 
 
@@ -394,7 +439,7 @@ def main():
     s.add_argument("map")
     s.add_argument("--name", required=True)
     s.add_argument("--tileset", required=True)
-    s = sub.add_parser("export", help="write an area into map/colors/screen/pixels.bin and area.acme")
+    s = sub.add_parser("export", help="write an area into map/colors/screen/pixels.bin, area.acme and placed.acme")
     s.add_argument("area")
     s.add_argument("-o", "--out", default=ROOT)
     sub.add_parser("check", help="load every tileset and area and report the sprite-pointer cells that blink")
@@ -422,7 +467,7 @@ def main():
             ts = Tileset.load(os.path.join(TILESET_DIR, area.tileset + ".tileset"))
             for w in export(area, ts, a.out):
                 print("warning:", w)
-            print(f"{a.out}: map.bin, colors.bin, screen.bin, pixels.bin, area.acme from area {area.name}")
+            print(f"{a.out}: map.bin, colors.bin, screen.bin, pixels.bin, area.acme, placed.acme from area {area.name}")
         elif a.cmd == "check":
             phase = engine_constants()["phase"]
             tilesets = {n: Tileset.load(os.path.join(TILESET_DIR, n + ".tileset"))

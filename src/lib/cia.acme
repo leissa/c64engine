@@ -49,4 +49,7 @@ CIA2_TIMER_A_CTRL   = $DD0E
     lda #%01111111
     sta CIA1_INTERRUPT_CTRL
     sta CIA2_INTERRUPT_CTRL
+    ; Masking a source does not take back a request it has already made, only reading the register does.  The KERNAL's
+    ; timer can make one after the caller's sei, and that would arrive at the first cli, whatever the raster line.
+    bit CIA1_INTERRUPT_CTRL
 }

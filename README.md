@@ -20,9 +20,9 @@ Dependencies:
 - python3 and wget
 - [VICE](https://vice-emu.sourceforge.io/) for `make run` (`x64`) and the tests (`x64` and `x64sc`)
 
-The tools in `tools/` that edit and convert tile data also want numpy and Pillow.
-The two editors, `tools/tatort.py` for tilesets and areas and `tools/phantombild.py` for sprites, need PySide6 as well;
-the build itself does not.
+The tools in `tools/` that edit and convert art also want numpy and Pillow, and so does `make test`.
+The two editors need PySide6 as well; the build itself needs none of these.
+See [Making Content](#making-content).
 
 The following is fetched automatically by the `Makefile`:
 
@@ -70,8 +70,11 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
 
 - Actors
 
-  The game logic knows **actors**, which live at a position in the area and do not care about the camera; the 32 in the
-  demo wander around, and the joystick moves the first one, which the camera follows.
+  The game logic knows **actors**, which live at a position in the area and do not care about the camera; the joystick
+  moves the first one, which the camera follows.
+  An area has up to 128 of them placed in it, and the up to 20 near the camera are active.
+  See [Actor types](#actor-types) for how to define them and [Tatort](#tatort-tilesets-areas-and-actors) for how to place
+  them.
   Their code runs in the main loop, outside the interrupts, and turns the visible ones into sprites every frame.
   When it is late the game skips a step, and the raster timing does not notice.
   See `src/actors.acme`.
@@ -81,8 +84,7 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
   **Up to 24 world sprites** a frame, each built from two hardware sprites: a multicolor sprite with a single-color hires sprite
   overlaid on top, for more colors and better resolution.
   They are multiplexed over **4 hardware pairs**.
-  `tools/phantombild.py` draws both halves as one picture; its sets are in `assets/sprites/`, and Ctrl+E exports the
-  frames to `spr/`.
+  [Phantombild](#phantombild-sprites) draws both halves as one picture.
 
   When sprites cluster in Y and 4 pairs cannot cover them all, the display list is thinned in Y order — all of them every
   frame, else every 2nd on alternate frames, else every 4th over four frames, and so on — instead of dropping whichever sprite
@@ -110,11 +112,9 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
     index lives at `TILE_MAP + row*AREA_COLS + col`.
     The camera is clamped to it, so the scroll stops at the edges, and every pixel of the area can be shown.
 
-  These four files *are* the area, checked in as built, together with `area.acme`, which carries its background color.
-  They are exported from the `demo` area in `assets/areas/` and the `forest` tileset in `assets/tilesets/`, which
-  `tools/tatort.py` edits; `tools/sheet2tiles.py` and `tools/mktiles.py` get a tile sheet or `.tiles` source into it.
-  Edit the area rather than the exported files, which the next export overwrites: export with the editor's Ctrl+E or
-  `tools/c64area.py export demo`, and `tools/c64area.py check` validates every tileset and area.
+  These four files *are* the area, checked in as built, together with `area.acme`, which carries its background color,
+  and `placed.acme`, its actors.
+  They are exported from the `demo` area and its `forest` tileset, see [Making Content](#making-content).
   The tileset is per area rather than global, which is why its indices are dense: the `forest` tileset fills 112 of the
   `TILES` = 128 slots, of which the demo map uses 74, and a tileset per area costs nothing on a 1 MiB cartridge.
   Areas that share a look can share one.
@@ -173,17 +173,140 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
   ```
 
   All four files are linked into the image by `src/engine.acme` at the addresses given in `src/lib/mem.acme`, and travel in
-  the cartridge from there — there is no separate asset pipeline.
+  the cartridge from there.
+
+## Making Content
+
+Everything the engine shows is made with the tools in this repository.
+You edit the sources in `assets/`; an export turns them into the files the build reads.
+Both are checked in, so building needs no Python packages, and `make test` fails if the two do not match.
+
+| what              | source                              | edit with              | export                                              |
+| ----------------- | ----------------------------------- | ---------------------- | --------------------------------------------------- |
+| tileset           | `assets/tilesets/<name>.tileset`    | `tools/tatort.py`      | `pixels.bin`, `screen.bin`, `colors.bin`, `area.acme` |
+| area: its map     | `assets/areas/<name>.map`           | `tools/tatort.py`      | `map.bin`                                           |
+| area: its actors  | `assets/areas/<name>.area`          | `tools/tatort.py`      | `placed.acme`                                       |
+| actor types       | `assets/actors.types`               | a text editor          | `types.acme`                                        |
+| sprites           | `assets/sprites/<name>.sprites`     | `tools/phantombild.py` | `spr/<name>.raw`, `spr/<name>.acme`                 |
+
+Never edit the exported files: the next export overwrites them.
+In both editors `Ctrl+S` saves the sources and `Ctrl+E` exports; exporting does not save.
+The same from the command line, along with a check of everything there is:
+
+```bash
+tools/c64area.py export demo      # an area with its tileset and actors
+tools/c64actor.py export          # the actor types
+tools/c64sprite.py export hero    # a sprite set
+make check-assets                 # sources are valid, exports are up to date
+```
+
+The engine holds one area at a time, the one exported last.
+The checks expect that to be `demo`; for another one use `make test AREA=<name>`.
+It loads the sprite set `hero`; another one has to be named in `src/engine.acme`.
+
+### Tatort: tilesets, areas and actors
+
+`tools/tatort.py` shows the area in the middle, its tileset and the picked tiles at the right.
+It refuses what the hardware cannot show, a fourth color in a char cell, and outlines the cells that the sprite pointers
+spoil: magenta where the tile there will blink.
+
+| where                 | input                         | effect                                                        |
+| --------------------- | ----------------------------- | ------------------------------------------------------------- |
+| map, tiles            | left / right                  | paint the picked tiles / pick the tile under the cursor       |
+| map, actors           | `A`                           | switch between tiles and actors                               |
+|                       | left                          | place the type picked in the Actors list, or drag an actor    |
+|                       | right                         | pick an actor's type and direction                            |
+|                       | `R`, `Shift+R`                | turn the actor; standing still is one of the turns            |
+|                       | `Del`                         | remove the actor                                              |
+| map, view             | `Ctrl`+wheel, `F`             | zoom, fit to the window                                       |
+|                       | `P`, `G`, `Q`, `Shift+A`      | sprite-pointer cells, tile grid, quadrant guides, actors      |
+| tileset               | drag                          | pick a rectangle of tiles                                     |
+|                       | `Ctrl`+drag                   | move it, and renumber every area that uses the tileset        |
+|                       | `Ctrl+C`, `Ctrl+V`, `Del`, `F2` | copy, paste, clear, rename                                  |
+| tile                  | left / right                  | paint the primary / secondary color                           |
+|                       | `Ctrl`+click, `Shift`+click   | pick a color, flood fill                                      |
+|                       | `C`                           | mark the pixels in `%01` and `%10`                            |
+
+New areas and tilesets are in the Area and Tileset menus, and so is changing the background color `%00`.
+Actors sit on a grid of 2 pixels, the engine's unit for everything that moves.
+At most 20 are active around the camera, so in a crowded place some will not appear.
+
+### Actor types
+
+`assets/actors.types` has a row for each type, for all areas; `#` starts a comment.
+Tatort reads it at start-up, so restart it after a change.
+
+```
+# name     sprite   %10     overlay     speed  leaving  routine
+wanderer   hero.1   -       -           1/2    resume   walk
+ghost      hero.1   WHITE   LIGHT_BLUE  3/4    gone     patrol
+```
+
+- `name`: lower case letters, digits and `_`.
+  Areas refer to types by it, so rows can be moved freely, but renaming a type means renaming it in the areas.
+- `sprite`: `<set>.<sprite>`, the sprite by its name or slot number.
+  `test.<n>` is one of the test patterns `src/engine.acme` generates.
+- `%10`, `overlay`: the type's own two colors, or `-` for those the sprite was drawn with.
+- `speed`: `1`, `3/4`, `1/2` or `1/4` of the hero's, which is 2 pixels a frame.
+- `leaving`: what happens once the camera has left the actor behind.
+  `restart` puts it back to its place, `resume` lets it go on where it was, and `gone` means it does not come back.
+- `routine`: what steers it.
+  `walk` goes straight on and turns round at the area's edge; `patrol` walks in a square.
+
+A new routine is a label `act_<name>` in `src/actors.acme`, next to `act_patrol`.
+It is called once a frame for every active actor of the type, with the actor in `x`, and sets `ACTOR_DIR`; the main loop
+does the moving.
+
+### Phantombild: sprites
+
+`tools/phantombild.py` draws a world sprite's two halves as one picture.
+There is no layer to switch to: each ink belongs to one half, and painting with it touches only that one.
+`%01` and `%11` are the same for every sprite on the screen; `%10` and the overlay's color are the sprite's own.
+
+| where     | input                             | effect                                                     |
+| --------- | --------------------------------- | ---------------------------------------------------------- |
+| inks      | left / right, `1`-`6`             | pick the primary / secondary ink, the primary by key       |
+| colors    | left / right                      | recolor the primary / secondary ink                        |
+| sprite    | left / right                      | paint with the primary / secondary ink                     |
+|           | `Ctrl`+click, `Shift`+click       | pick an ink, flood fill                                    |
+|           | `M`, `O`, `G`                     | show the multicolor half, the overlay, the pixel grid      |
+| sheet     | drag, `Ctrl`+drag                 | pick a rectangle of sprites, move it                       |
+|           | `Ctrl+C`, `Ctrl+V`, `Del`, `F2`   | copy, paste, clear, rename                                 |
+| transform | `H`, `V`, `[`, `]`, `R`           | flip, turn by 90 degrees, rotate by any angle              |
+| animation | `Space`, `,`, `.`, `A`            | play or pause, step back and forth, play the selection     |
+
+A named sprite is known to the engine's source by that name: `walk` in the set `hero` gives `HERO_WALK_FRAME`,
+`HERO_WALK_COLOR_A` and `HERO_WALK_COLOR_B`; without a name it is the slot number, `HERO_1_FRAME`.
+Animations can be named and saved with the set, but only the editor plays them so far; the engine does not know them.
+
+### Importing
+
+- `tools/sheet2tiles.py` cuts a tile sheet on a strict grid into a `.tiles` text source, to be touched up by hand.
+- `tools/mktiles.py` describes that text format: a character per pixel, objects of several tiles, generated transitions
+  between terrains.
+  `tools/c64area.py import-tiles <file>.tiles --name <name>`, or Tatort's Tileset menu, makes it a tileset.
+- `tools/img2area.py` turns a whole picture into the exported files of an area.
+  It suits field-like terrain only, because a scene that never repeats does not fit into 128 tiles.
+- `tools/c64sprite.py import <file> --name <name>`, or Phantombild's Set menu, reads raw frames and `.spd` files.
+
+Each tool explains itself at the top of its source, and the ones for the command line with `--help`.
+
+### Checking the art
+
+- `tools/ringcheck.py` lists the cells of the exported area that blink and the tiles to blame.
+- `tools/ringphase.py` ranks the values of `RING_PHASE`.
+- `tools/camcheck.py` measures whether the camera shows the area up to its edges and not beyond.
 
 ## Development
 
 ```bash
-make dev        # engine-dev.crt with -DDEVELOP=1 -DDEBUG=1: border timing bands, raster-overrun check
-make run-dev    # ... and run it
-make test       # what CI runs: assets match their export, the cartridge boots, make regress
-make regress    # headless VICE run of a scripted joystick pattern; fails on a blown raster budget
-make budget     # the raster line the worst frame ends on, over all four diagonals
-make difftest   # rendering after long diagonal runs against another revision, DIFF_REF=HEAD by default
+make dev           # engine-dev.crt with -DDEVELOP=1 -DDEBUG=1: border timing bands, raster-overrun check
+make run-dev       # ... and run it
+make test          # what CI runs: assets match their export, the cartridge boots, make regress
+make check-assets  # only the first of these
+make regress       # headless VICE run of a scripted joystick pattern; fails on a blown raster budget
+make budget        # the raster line the worst frame ends on, over all four diagonals
+make difftest      # rendering after long diagonal runs against another revision, DIFF_REF=HEAD by default
 ```
 
 The development cartridge is built and booted exactly like the release one, so it exercises the boot stub too.
@@ -202,7 +325,6 @@ make regress REGRESS_REF=regress-before
 
 ## Useful Links
 
-- [Spritemate](http://spritemate.com/)
 - [Secret colours of the Commodore 64](http://www.aaronbell.com/secret-colours-of-the-commodore-64/)
 - [Commodore VIC-II Color Analysis](http://unusedino.de/ec64/technical/misc/vic656x/colors/)
 - [Commodore 64 memory map](http://sta.c64.org/cbm64mem.html)

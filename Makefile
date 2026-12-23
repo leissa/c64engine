@@ -33,7 +33,7 @@ DIFFTEST_OUT ?= difftest
 DIFF_REF    ?= HEAD
 CARTBOOT    ?= tools/cartboot.py
 AREA        ?= demo
-AREA_FILES  := map.bin colors.bin screen.bin pixels.bin area.acme
+AREA_FILES  := map.bin colors.bin screen.bin pixels.bin area.acme placed.acme
 
 # EAPI is not redistributed here.
 # Fetch its sources at a pinned revision and assemble them with the acme we already depend on.
@@ -62,7 +62,7 @@ VICE_LABELS := labels.vice
 LIB_SRC     := $(sort $(wildcard src/lib/*.acme))
 ENGINE_SRC  := $(sort $(filter-out $(EFBOOT_ACME),$(wildcard src/*.acme)) $(wildcard src/test/*.acme)) $(LIB_SRC)
 ENGINE_DATA := $(sort $(filter-out $(EFBOOT_BIN),$(wildcard *.bin)) \
-                     $(wildcard snd/*.bin) $(wildcard spr/*.raw) area.acme $(wildcard spr/*.acme))
+                     $(wildcard snd/*.bin) $(wildcard spr/*.raw) area.acme placed.acme types.acme $(wildcard spr/*.acme))
 
 # Memory the engine builds at runtime, so it does not have to travel in the cartridge:
 # BITMAP ($c000-$dfff) and SCREEN ($e000-$e3ff), both filled by init_screen.
@@ -120,13 +120,14 @@ regress:
 # budget and difftest are the slow, thorough ones; run them after touching the copy, scroll or raster code.
 test: check-assets cartboot regress
 
-# The checked-in .bin files, area.acme and spr/ must be exactly what the editors export from assets/, or an edit to one
+# The checked-in .bin files, area.acme and spr/ must be exactly what is exported from assets/, or an edit to one
 # of the two has not reached the other; c64area check validates every tileset and area on top.
-# c64sprite check does both for the sprite sets and their files in spr/.
+# c64sprite check does both for the sprite sets and their files in spr/, c64actor check for the actor types.
 check-assets:
 	@echo '===> CHECK assets'
 	$(Q)$(PYTHON) tools/c64area.py check
 	$(Q)$(PYTHON) tools/c64sprite.py check
+	$(Q)$(PYTHON) tools/c64actor.py check
 	$(Q)tmp=$$(mktemp -d) && $(PYTHON) tools/c64area.py export -o $$tmp $(AREA) > /dev/null && \
 	    for f in $(AREA_FILES); do cmp $$tmp/$$f $$f || { echo "$$f is not the export of $(AREA)"; rm -rf $$tmp; exit 1; }; done; \
 	    rm -rf $$tmp
