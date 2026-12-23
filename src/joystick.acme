@@ -20,15 +20,13 @@ JOYSTICK !zone {
 
 .fire
     asl
-    pha
     bcs .r
     dec CURRENT_SPRITE
     bpl .r
-    lda #SPRITES-1
-    sta CURRENT_SPRITE
+    ldx #SPRITES-1          ; x, so a keeps the stick
+    stx CURRENT_SPRITE
 
 .r
-    pla
     asl
     bcs .l
 
@@ -83,7 +81,4 @@ JOYSTICK !zone {
 +stick_diagonals_table
 }
 }
-
-CURRENT_SPRITE
-    !by SPRITES-1
 

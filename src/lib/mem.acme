@@ -16,13 +16,14 @@ ROW_TILE_COL = $09
 ROW_TILE_ROW = $0a
 
 ; Four cursor sets, one per thing a tile copy touches: the map it reads and the screen, bitmap and color RAM it writes.
-; Each comes in three tiers:
+; Each comes in two tiers, per axis:
 ;
-;   *_TMP                 the pointer the copy body works through, shared by both axes
-;   COL_*/ROW_*            the persistent cursor the scroll steps, per axis
-;   COL_*_TMP/ROW_*_TMP  where a copy split over several frames resumes, per axis
-MAP_POS_LO_TMP     = $0b
-MAP_POS_HI_TMP     = $0c
+;   COL_*/ROW_*          the persistent cursor the scroll steps
+;   COL_*_TMP/ROW_*_TMP  the pointer a copy works through, and where a copy split over several frames resumes
+;
+; The copy body is instantiated once per axis, so it works on its axis' *_TMP bytes in place: the pointers used with
+; (zp),y keep their lo/hi pair adjacent.
+;                      $0b-$0c free
 COL_MAP_POS_LO     = $0d
 COL_MAP_POS_HI     = $0e
 ROW_MAP_POS_LO     = $0f
@@ -32,8 +33,8 @@ COL_MAP_POS_HI_TMP = $12
 ROW_MAP_POS_LO_TMP = $13
 ROW_MAP_POS_HI_TMP = $14
 
-SCREEN_POS_LO_TMP     = $15
-SCREEN_POS_HI_TMP     = $16
+CURRENT_SPRITE        = $15 ; the world sprite the stick nudges, a debug aid; zp because JOYSTICK reads it 5 times a frame
+;                         $16 free
 COL_SCREEN_POS_LO     = $17
 COL_SCREEN_POS_HI     = $18
 ROW_SCREEN_POS_LO     = $19
@@ -43,8 +44,7 @@ COL_SCREEN_POS_HI_TMP = $1c
 ROW_SCREEN_POS_LO_TMP = $1d
 ROW_SCREEN_POS_HI_TMP = $1e
 
-PIXEL_POS_LO_TMP     = $1f
-PIXEL_POS_HI_TMP     = $20
+;                        $1f-$20 free
 COL_PIXEL_POS_LO     = $21
 COL_PIXEL_POS_HI     = $22
 ROW_PIXEL_POS_LO     = $23
@@ -54,10 +54,10 @@ COL_PIXEL_POS_HI_TMP = $26
 ROW_PIXEL_POS_LO_TMP = $27
 ROW_PIXEL_POS_HI_TMP = $28
 
-; The color cursor shares its low byte with the screen cursor, so the per-axis tiers only keep the high one.
-COLOR_POS_LO_TMP     = $29
-COLOR_POS_HI_TMP     = $2a
-COL_COLOR_POS_HI_TMP = $2b
+; The color cursor has the same low byte as the screen cursor, so it has no persistent tier; init_ptrs derives it.
+COL_COLOR_POS_LO_TMP = $29
+COL_COLOR_POS_HI_TMP = $2a
+ROW_COLOR_POS_LO_TMP = $2b
 ROW_COLOR_POS_HI_TMP = $2c
 
 COL_COPY               = $2d ; frames left in the column copy in flight, 0 = none
@@ -69,12 +69,11 @@ SPRITE_COUNTER         = $31 ; display list position the multiplexer resumes its
 ; A zero page copy of config.acme's CTRL_Y_INVALID.
 ; The cycle exact code reads it instead of the immediate to spend one more cycle.
 CTRL_Y_INVALID_COPY    = $33
-INIT_SCREEN_LO         = $34 ; 16 bit countdown over init_screen's fill loop
-INIT_SCREEN_HI         = $35
+;                        $34-$35 free
 SPRITES_SHOWN          = $36 ; how many entries of SPRITE_QUEUE the multiplexer walks this frame
 SPRITE_PHASE           = $37 ; incremented once per frame; picks which subset a thinned display list shows
 AUTOPILOT_FROZEN       = $38 ; -DAUTOPILOT only: set once the scripted run has finished
-SPRITE_DROPPED         = $39 ; -DDEVELOP only: counts sprites the multiplexer was too late for
+SPRITE_DROPPED         = $39 ; -DSPRITE_DROP_LIMIT only: the largest y the multiplexer was too late for
 AGSP_MARK              = $3a ; -DAGSP_LIMIT only: raster line the AGSP region ended on
 ; Camera position inside the current area, in pixels, so the scroll can be stopped
 ; at the area bounds.  16 bit: an area is 32*24 = 768 pixels wide.
@@ -90,10 +89,9 @@ SPRITE_Y        = $50; - $5f, screen y per sprite id
 SPRITE_QUEUE    = $60; - $6f, the subset the multiplexer shows this frame, in y order
 SPRITE_Y_SORTED = $70; - $7f, SPRITE_Y read out in sorted order, for the zone check
 
-; The panel row's live content, one frame per panel sprite, seeded from panel_frame_init.
-; Here rather than beside the other panel tables because last_irq reads all PANEL_SPRITES of them
-; every frame with plain absolute loads, and zero page makes each one a cycle cheaper.
-PANEL_FRAME     = $80; - $87
+; SPRITE_X is stepped by the scroll and the stick with inc/dec zp,x; seeded from sprite_x_init.
+; The other per sprite tables stay in sprites.acme: the multiplexer reads them with abs,y, which has no zp form.
+SPRITE_X        = $80; - $8f
 
 ; zero page: $0000 - $00ff
 ; cpu stack: $0100 - $01ff

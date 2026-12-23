@@ -249,19 +249,20 @@ VECTOR_NMI   = $fffa
 VECTOR_RESET = $fffc
 VECTOR_IRQ   = $fffe
 
-!macro save_regs .label {
-    !set .offset = 3
-    sta .label + .offset + 1
-    stx .label + .offset + 3
-    sty .label + .offset + 5
+; -DDEBUG only: paint the border, to show in the picture where in the frame the code runs.  Uses x.
+!macro debug_border .color {
+!ifdef DEBUG {
+    ldx #.color
+    stx VIC_BORDER
+}
 }
 
-!macro ack_restore_rti {
-    inc VIC_IRQ_STATUS
-    lda #0
-    ldx #0
-    ldy #0
-    rti
+; Save the registers into the operands of a lda #/ldx #/ldy # sequence at .label, which restores them -- the irq
+; entry half of raster.acme's restore_registers.
+!macro save_regs .label {
+    sta .label + 1
+    stx .label + 3
+    sty .label + 5
 }
 
 !macro sprite_line .v {
@@ -303,7 +304,7 @@ VECTOR_IRQ   = $fffe
                 !for .i, 0, (.cycles-3) / 2 - 1 {
                     nop
                 }
-                bit $ea
+                nop $ea     ; 3 cycles like bit $ea, without touching the flags
             }
         }
     }
@@ -407,9 +408,14 @@ BCC_OPCODE = $90
     bcs .no_wrap
 }
 
+; Leaves the carry clear: the high byte stays below .modulus, so its add cannot carry.
 !macro wrap_add .lo, .hi, .addend, .modulus {
     clc
+    +wrap_add_cc .lo, .hi, .addend, .modulus
+}
 
+; wrap_add for when the carry is already known to be clear -- after another wrap_add, say
+!macro wrap_add_cc .lo, .hi, .addend, .modulus {
     lda .lo
     adc #(.addend % 256)
     sta .lo

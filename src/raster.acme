@@ -2,7 +2,7 @@
     !warn "bytes wasted: ", IRQ-*
 }
 
-!if SPRITES = 0 {
+; inlined into the band loops without sprites, a jsr-able routine with them
 !macro increment_vic_ctrl_y {
     lda VIC_CTRL_Y                          ;  4
     clc                                     ;  2
@@ -11,15 +11,9 @@
     adc #CTRL_Y_INVALID                     ;  2
     sta VIC_CTRL_Y                          ;  4
 }                                           ;--> 16
-} else {
+!if SPRITES != 0 {
 increment_vic_ctrl_y !zone {
-    lda VIC_CTRL_Y                          ;  4
-    clc                                     ;  2
-    adc #1                                  ;  2
-    and #%00000111                          ;  2
-    adc #CTRL_Y_INVALID                     ;  2
-    sta VIC_CTRL_Y                          ;  4
-
+    +increment_vic_ctrl_y                   ; 16
     rts                                     ;  6
 }                                           ;--> 22
 }
@@ -32,9 +26,7 @@ IRQ !zone {
 
     ; irq event                             ;  7
     ; last instruction                      ;  1 (min)
-    sta restore_registers + 1               ;  4
-    stx restore_registers + 3               ;  4
-    sty restore_registers + 5               ;  4
+    +save_regs restore_registers            ; 12
 
     lda VIC_RASTER                          ;  4
     cmp #LINE_0                             ;  2
@@ -285,11 +277,7 @@ SOFT_Y = *+1
 ; sprite multiplexing
 ;-------------------------------------------------------------------------------
 
-    !ifdef DEBUG {
-        ldx #3
-        stx VIC_BORDER
-    }
-
+    +debug_border 3
     +multiplex_sprites
 
 ;-------------------------------------------------------------------------------
@@ -297,23 +285,12 @@ SOFT_Y = *+1
 ;-------------------------------------------------------------------------------
 
 last_irq
-    sta restore_registers + 1
-    stx restore_registers + 3
-    sty restore_registers + 5
-!ifdef DEBUG {
-    lda #10
-    sta VIC_BORDER
-}
+    +save_regs restore_registers
+    +debug_border 10
     jsr JOYSTICK
-!ifdef DEBUG {
-    lda #11
-    sta VIC_BORDER
-}
+    +debug_border 11
     jsr COPY_TILES
-!ifdef DEBUG {
-    lda #0
-    sta VIC_BORDER
-}
+    +debug_border 0
     jsr PLAY_SONG
 
 ;-------------------------------------------------------------------------------
@@ -321,27 +298,14 @@ last_irq
 ;-------------------------------------------------------------------------------
 
     +panel_row
-
-    !ifdef DEBUG {
-        ldx #2
-        stx VIC_BORDER
-;        inc VIC_BORDER
-    }
-
+    +debug_border 2
     +sort_sprites
     +schedule_sprites
-
-
-    !ifdef DEBUG {
-        ldx #1
-        stx VIC_BORDER
-;        dec VIC_BORDER
-    }
+    +debug_border 1
 
 !ifdef DEVELOP {
-    lda $d011
-    and #$80
-    bne +
+    bit VIC_CTRL_Y          ; raster msb set: past line 255, so long past the limit as well as before it
+    bmi +
     lda VIC_RASTER
     bmi +
 !ifdef OVERRUN_LIMIT {
@@ -382,11 +346,7 @@ last_irq
     +set16 IRQ, VECTOR_IRQ
 
 irq_exit
-    !ifdef DEBUG {
-        ldx #0
-        stx VIC_BORDER
-;        dec VIC_BORDER
-    }
+    +debug_border 0
 
     inc VIC_IRQ_STATUS
 

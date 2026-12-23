@@ -26,9 +26,9 @@ SCROLL_ROWS = SCREEN_ROWS-2
 }
 
 INCREMENT_HARD_Y !zone {
-    inc HARD_Y
     lda #SCREEN_ROWS+1
-    cmp HARD_Y
+    sec
+    isc HARD_Y              ; inc HARD_Y, then a = SCREEN_ROWS+1 - HARD_Y
     bne .return
 
     lda #0
@@ -88,15 +88,15 @@ DECREMENT_HARD_Y !zone {
     cmp #<(.max-SCROLL_SPEED+1) ; speed 2 would be overshot by a pixel -- one past the map
     lda .hi
     sbc #>(.max-SCROLL_SPEED+1)
-    bcs +                   ; camera is at the bound
-    jsr .scroll
-    lda .lo
-    clc
+    bcs ++                  ; camera is at the bound
+    lda .lo                 ; the carry is clear, the bcs just said so; .scroll does not read the camera
     adc #SCROLL_SPEED
     sta .lo
     bcc +
     inc .hi
 +
+    jsr .scroll
+++
 }
 
 !macro scroll_towards_zero .scroll, .lo, .hi {
@@ -104,15 +104,15 @@ DECREMENT_HARD_Y !zone {
     cmp #SCROLL_SPEED       ; rather than against zero, so an odd position cannot
     lda .hi                 ; step straight past it and wrap
     sbc #0
-    bcc +                   ; camera is at the bound
-    jsr .scroll
-    lda .lo
-    sec
+    bcc ++                  ; camera is at the bound
+    lda .lo                 ; the carry is set, the bcc just said so
     sbc #SCROLL_SPEED
     sta .lo
     bcs +
     dec .hi
 +
+    jsr .scroll
+++
 }
 
 ;-------------------------------------------------------------------------------
@@ -212,30 +212,28 @@ DECREMENT_HARD_Y !zone {
 !if .vertical {
   !if .direction = -1 {
     +wrap_dec SOFT_Y, SCROLL_SPEED, 8, .check_copy_tiles
-    jsr DECREMENT_HARD_Y
+    jmp DECREMENT_HARD_Y
   } else {
     +wrap_inc SOFT_Y, SCROLL_SPEED, 8, .check_copy_tiles
-    jsr INCREMENT_HARD_Y
+    jmp INCREMENT_HARD_Y
   }
-    rts
 } else {
   !if .direction = -1 {
     ; note the inversion: retreating the map cursor advances SOFT_X and HARD_X
     +wrap_inc SOFT_X, SCROLL_SPEED, 8, .check_copy_tiles
-    inc HARD_X
     lda #SCREEN_COLS
-    cmp HARD_X
+    sec
+    isc HARD_X              ; inc HARD_X, then a = SCREEN_COLS - HARD_X
     bne +
-    lda #0
-    sta HARD_X
-    jsr DECREMENT_HARD_Y
+    sta HARD_X              ; a is 0
+    jmp DECREMENT_HARD_Y
   } else {
     +wrap_dec SOFT_X, SCROLL_SPEED, 8, .check_copy_tiles
     dec HARD_X
     bpl +
     lda #SCREEN_COLS-1
     sta HARD_X
-    jsr INCREMENT_HARD_Y
+    jmp INCREMENT_HARD_Y
   }
 +
     rts
@@ -257,38 +255,26 @@ DECREMENT_HARD_Y !zone {
     lda #.copy_frames
     sta .copy_counter
 
-    ; Step the tile-relative position, carrying into the map cursors.  Those are
+    ; Step the tile-relative position, and on crossing into the next tile the map cursors.  Those are
     ; 16 bit offsets into an AREA_COLS x AREA_ROWS map, so a tile step is .map_step
-    ; bytes with a carry, not an inc/dec of a separate row or column byte -- hence
-    ; x as a "crossed a tile boundary" flag, because wrap_* needs a.  The mask
+    ; bytes with a carry, not an inc/dec of a separate row or column byte.  The mask
     ; keeps the result inside the map, so a cursor can never address past TILE_MAP.
-    ldx #0
-    lda .tile
 !if .direction = -1 {
-    sec
-    sbc #1
-    bcs +
-    adc #.tile_modulus  ; carry is clear here, so this is +.tile_modulus
-    inx
-} else {
-    clc
-    adc #1
-    cmp #.tile_modulus
-    bcc +
-    sbc #.tile_modulus  ; carry is set here, so this is -.tile_modulus
-    inx
-}
-+
+    dec .tile
+    bpl +
+    lda #.tile_modulus-1
     sta .tile
-
-    cpx #0
-    beq +
-!if .direction = -1 {
     +wrap_sub COL_MAP_POS_LO, COL_MAP_POS_HI, .map_step, MAP_PAGES
     +wrap_sub ROW_MAP_POS_LO, ROW_MAP_POS_HI, .map_step, MAP_PAGES
 } else {
+    inc .tile
+    lda .tile
+    cmp #.tile_modulus
+    bcc +
+    lda #0
+    sta .tile
     +wrap_add COL_MAP_POS_LO, COL_MAP_POS_HI, .map_step, MAP_PAGES
-    +wrap_add ROW_MAP_POS_LO, ROW_MAP_POS_HI, .map_step, MAP_PAGES
+    +wrap_add_cc ROW_MAP_POS_LO, ROW_MAP_POS_HI, .map_step, MAP_PAGES
 }
 +
 
@@ -299,10 +285,11 @@ DECREMENT_HARD_Y !zone {
     +wrap_sub COL_PIXEL_POS_LO, COL_PIXEL_POS_HI, 8*.char_delta, 8*4
     +wrap_sub ROW_PIXEL_POS_LO, ROW_PIXEL_POS_HI, 8*.char_delta, 8*4
 } else {
-    +wrap_add COL_SCREEN_POS_LO, COL_SCREEN_POS_HI, .char_delta, 4
-    +wrap_add ROW_SCREEN_POS_LO, ROW_SCREEN_POS_HI, .char_delta, 4
-    +wrap_add COL_PIXEL_POS_LO, COL_PIXEL_POS_HI, 8*.char_delta, 8*4
-    +wrap_add ROW_PIXEL_POS_LO, ROW_PIXEL_POS_HI, 8*.char_delta, 8*4
+    ; the carry is clear: the bcc above was taken, or wrap_add left it so -- and so does every wrap_add from here on
+    +wrap_add_cc COL_SCREEN_POS_LO, COL_SCREEN_POS_HI, .char_delta, 4
+    +wrap_add_cc ROW_SCREEN_POS_LO, ROW_SCREEN_POS_HI, .char_delta, 4
+    +wrap_add_cc COL_PIXEL_POS_LO, COL_PIXEL_POS_HI, 8*.char_delta, 8*4
+    +wrap_add_cc ROW_PIXEL_POS_LO, ROW_PIXEL_POS_HI, 8*.char_delta, 8*4
 }
 
     ; ---- 3. on a direction reversal, jump this axis' cursor a whole screen
@@ -318,9 +305,9 @@ DECREMENT_HARD_Y !zone {
 } else {
     bne +           ; already going this way
 
-    +wrap_add .own_map_lo, .own_map_hi, (.screen_span/.tile_modulus)*.map_step, MAP_PAGES
-    +wrap_add .own_screen_lo, .own_screen_hi, .screen_span*.char_delta, 4
-    +wrap_add .own_pixel_lo, .own_pixel_hi, 8*.screen_span*.char_delta, 8*4
+    +wrap_add_cc .own_map_lo, .own_map_hi, (.screen_span/.tile_modulus)*.map_step, MAP_PAGES
+    +wrap_add_cc .own_screen_lo, .own_screen_hi, .screen_span*.char_delta, 4
+    +wrap_add_cc .own_pixel_lo, .own_pixel_hi, 8*.screen_span*.char_delta, 8*4
 
     lda #1
 }

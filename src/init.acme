@@ -58,7 +58,6 @@
     +set %10101010, VIC_SPRITE_MULTICOLOR
     +set BROWN, VIC_SPRITE_MULTICOLOR_01
     +set GREY,  VIC_SPRITE_MULTICOLOR_11
-    +set $ff, VIC_SPRITE_ENABLE
 
 ;-------------------------------------------------------------------------------
 ;   setup test stuff
@@ -66,17 +65,18 @@
 
     !if SPRITES > 0 {
         ; sprite_y_init is already in ascending order, so SPRITE_ORDER starts out sorted
-        !for .i, 0, SPRITES-1 {
-            lda sprite_y_init + .i
-            sta SPRITE_Y + .i
-            lda #.i
-            sta SPRITE_ORDER + .i
-        }
-        ; the panel's frames live in zero page; the rest of its tables are read in place
-        !for .i, 0, PANEL_SPRITES-1 {
-            lda panel_frame_init + .i
-            sta PANEL_FRAME + .i
-        }
+        ldx #SPRITES-1
+        stx CURRENT_SPRITE
+-
+        lda sprite_y_init, x
+        sta SPRITE_Y, x
+        lda sprite_x_init, x
+        sta SPRITE_X, x
+        txa
+        sta SPRITE_ORDER, x
+        dex
+        bpl -
+        ; x is $ff here, which is what VIC_SPRITE_ENABLE wants below
         lda #0
         sta SPRITE_PHASE
 !ifdef AUTOPILOT {
@@ -84,7 +84,6 @@
 }
         ; until the first last_irq has scheduled a frame, show nothing
         sta SPRITES_SHOWN
-        ldx #$ff
     } else {
         ldx #0
     }
@@ -189,21 +188,19 @@
 }
 
 !macro init_screen {
+; a screen width of soft scroll steps; the count is a byte in the code, since this runs once per boot
+INIT_SCREEN_STEPS = 8*SCREEN_COLS/SCROLL_SPEED
+!if INIT_SCREEN_STEPS < 1 or INIT_SCREEN_STEPS > 255 {
+    !error "init_screen counts its ", INIT_SCREEN_STEPS, " steps in a byte"
+}
 init_screen !zone {
-    lda #(8*SCREEN_COLS/SCROLL_SPEED % 256)
-    sta INIT_SCREEN_LO
-    lda #1+(8*SCREEN_COLS/SCROLL_SPEED / 256)
-    sta INIT_SCREEN_HI
 -
     jsr SCROLL_L
     jsr COPY_TILES
-    dec INIT_SCREEN_LO
+    dec .steps
     bne -
-    lda #$ff
-    sta INIT_SCREEN_LO
-    dec INIT_SCREEN_HI
-    bne -
-
     rts
+.steps
+    !by INIT_SCREEN_STEPS
 }
 }

@@ -316,14 +316,14 @@ not, so there is no reason to pay for the shift eight times a frame. Doing it at
 cycles**, because accumulating the carries needs a `rol` into a zero-page byte per sprite. It also removes the second
 table: nothing can now disagree with `PANEL_X_MSB`, and a position outside 9 bits is an `!error`.
 
-`PANEL_FRAME` is the only panel table in zero page, because it is the only one that is live content — the icon or glyph
-each slot shows — so `last_irq` has to read all eight every frame; `panel_frame_init` seeds it the way `sprite_y_init`
-seeds `SPRITE_Y`.
+**The colours and frames are not tables either, but patched immediates** — `+panel_content_row` lists them, and
+the frames are the panel's live content, the icon or glyph each slot shows. To change slot _i_, store into the code:
+`PANEL_COLOR + i*PANEL_STRIDE` and `PANEL_FRAME + i*PANEL_STRIDE` are the operands of its `lda #`s, and the stride is
+asserted. That is one `sta abs` per change against a load per slot per frame, and nothing to seed at start-up.
 
-The whole panel block is **214 cycles**, 3.4 raster lines of the off-screen budget, so it is the biggest single item
-there after `COPY_TILES`. It was 242 before `PANEL_Y` became an immediate (−2), `PANEL_FRAME` moved to zero page (−8) and
-the X list stopped being a table (−18). `PANEL_COLOR` is the only one left; folding it in the same way is worth ~16 more
-once the panel's two configurations are fixed.
+The whole panel block is **190 cycles**, 3 raster lines of the off-screen budget, so it is the biggest single item
+there after `COPY_TILES`. It was 242 before `PANEL_Y` became an immediate (−2), the X list stopped being a table (−18)
+and the colours and frames became immediates (−32).
 
 **The panel fills the visible part of the band exactly, and only one Y does that.** A sprite at `y` displays
 `y+1 .. y+21`, so:
@@ -379,7 +379,9 @@ whenever they clustered in Y. Now the list is thinned until it fits:
 Thinning **in Y order, not by sprite id**, is the point: it halves the density of a cluster instead of leaving its
 members to collide. One zone is always feasible — `SPRITE_SLOTS` sprites over `SPRITE_SLOTS` slots — so the chain
 terminates and nothing ever vanishes; it just degrades to a steady, controlled flicker. `SPRITES_SHOWN` is how many
-entries of `SPRITE_QUEUE` the multiplexer walks, `SPRITE_PHASE` picks the phase.
+entries the multiplexer walks, `SPRITE_PHASE` picks the phase. The list it walks is patched into its four `ldy list,x`
+operands (`SPRITE_LIST_0`..`_3`): `SPRITE_QUEUE` when the list is thinned, and `SPRITE_ORDER` itself in the common
+all-sprites case, which saves copying it.
 
 Because the phase advances in `last_irq`, a clustered layout would keep the screen changing after the autopilot has
 frozen `JOYSTICK`, which would break the reproducibility `make regress` depends on — hence `AUTOPILOT_FROZEN`, which
@@ -485,12 +487,20 @@ Every plane base being a multiple of a power-of-two `TILES` ≤ 128 makes the cr
 Measured, sustained diagonal, `SCROLL_SPEED` 2: the frame ended on raster line **46 before and 44 after**, i.e. it is what brought that workload back under the limit of 44.
 `config.acme` asserts the alignment per plane, because getting it wrong costs cycles silently in code whose `; N` comments still look right.
 
-Keep an eye on the code segment. It runs `$0885-$1e68` against `SONG_DATA` at `$2000` — about 400 bytes of headroom, after
-inlining the char copy cost ~360 and the page patching ~200, and `-DDEVELOP -DDEBUG` takes another ~100 — and
+**The copy works on its axis' cursors in place.** `copy_tile_chars` and everything under it is instantiated once per
+axis, and `+copy_axis` points the `COPY_*` symbols at that axis' `COL_*_TMP`/`ROW_*_TMP` bytes, so every `(zp),y`
+operand and patched address is fixed at assembly time. There used to be a third tier of pointers shared by both axes,
+copied in and out every copy frame; dropping it was worth two raster lines.
+
+Keep an eye on the code segment. It runs `$0885-$1c37` against `SONG_DATA` at `$2000` — about 970 bytes of headroom, after
+inlining the char copy cost ~360 and the page patching ~200, and `-DDEVELOP -DDEBUG` takes another ~70 — and
 unrolling here eats that margin fast: expanding the loop per entry point instead of sharing it cost ~900 bytes. ACME
 only _warns_ when the next segment starts inside this one, so an overflow silently gets the tail of the code overwritten
 by the song binary and shows up as a dead engine, not a build failure — `engine.acme` now turns that into an `!error`.
 `acme -v2` prints every segment's extent, which is the quickest way to re-check the margin.
+A byte saved _before_ `IRQ` (init, scroll, joystick) is not a byte of headroom: it only widens the `!align` padding,
+until the padding passes a page and `IRQ` moves down by 256. That move is free for the timing — everything behind it
+keeps its page offsets — which is also why code before `IRQ` can change without a `make budget`.
 
 `init_screen` in `init.acme` fills the initial screen by calling `SCROLL_L` + `COPY_TILES` in a loop rather
 than duplicating the copy logic. It only exercises the _row_ path, which makes it a good first check after touching
@@ -773,6 +783,8 @@ Speed 1 is gone now, so only the speed-2 rows still describe the engine. Referen
 | char copy inlined, no per-char `clc`       | 2              | line 42       |
 | `.up`/`.down` slots, one `$01` switch/char | 2              | line 40       |
 | column copy: patched `sta abs,y` pixels    | 2              | line 35       |
+| copy works on the per-axis cursors in place | 2             | line 33       |
+| + scheduling, panel immediates, tail calls  | 2             | line 29       |
 
 The last two rows are one build apart and were each confirmed by a repeat pass, so they also calibrate the two workloads against each other:
 the alternating stick is the harsher of the two, and the old ~43 reading was optimistic.
@@ -793,8 +805,8 @@ The last three rows of the table are that workload: the stick cycles down+right,
 frames each (`$f5`, `$fa`, `$f6`, `$f9`, picked by bits 7-8 of a 16-bit frame counter) — `-DSTICK_DIAGONALS` now,
 then a patch to the stick read — and each threshold runs for 200M cycles, about 10,000 frames. 100M cycles read 45 for the build that 200M read 46 for, so the worst frame
 is rare enough that the run length matters. All thresholds run in parallel in about 30 seconds, so there is no reason
-to bisect sequentially. The copy-loop optimisations brought the worst frame from 46 to **35**, nine lines of headroom against the limit of 44
-on every diagonal (the last reading confirmed at 400M cycles).
+to bisect sequentially. The copy-loop optimisations brought the worst frame from 46 to **35** (confirmed at 400M cycles), and the sweep after
+them to **29**, fifteen lines of headroom against the limit of 44 on every diagonal.
 
 `make regress` does not reach the copy's rare paths, so rendering is also checked differentially: **`make difftest`**
 (`tools/difftest.sh`) drives this tree and a reference — a directory or a git revision — with that same four-diagonal

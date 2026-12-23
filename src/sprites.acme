@@ -100,12 +100,13 @@ SPRITE_WRAP_BOT = DISPLAY_BOT + 1
 ;-------------------------------------------------------------------------------
 
 ; ---- world sprites, SPRITES entries each -------------------------------------
-; sprite_y_init seeds SPRITE_Y in zero page; the rest are read in place.
+; sprite_y_init/sprite_x_init seed SPRITE_Y/SPRITE_X in zero page, where the scroll steps them with zp,x; the rest are
+; only read with abs,y, which has no zero page form, so they stay here.
 ; SPRITE_X is half resolution -- the multiplexer does an asl and takes the msb from
 ; the carry -- so one unit is two pixels.
 sprite_y_init
     !by $64, $6c, $74, $7c, $88, $90, $98, $a0, $a8, $b0, $b8, $c0, $c8, $d0, $d8, $e0
-SPRITE_X
+sprite_x_init
     !by $50, $60, $70, $80, $10, $20, $30, $40, $50, $60, $70, $80, $10, $20, $30, $40
 SPRITE_COLOR_A
     !by $04, $05, $06, $07, $08, $09, $0a, $0a, $0a, $0d, $0e, $0f, $00, $01, $02, $03
@@ -116,6 +117,10 @@ SPRITE_FRAME
     !by SPRITE_FRAMES_BASE+$10, SPRITE_FRAMES_BASE+$12, SPRITE_FRAMES_BASE+$14, SPRITE_FRAMES_BASE+$00
     !by SPRITE_FRAMES_BASE+$02, SPRITE_FRAMES_BASE+$1a, SPRITE_FRAMES_BASE+$1c, SPRITE_FRAMES_BASE+$1e
     !by SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$06
+; the hires half is the next frame up, which the multiplexer gets with ora #1: every entry has to be even
+!if SPRITE_FRAMES_BASE & 1 {
+    !error "SPRITE_FRAMES_BASE must be even, the multiplexer adds the hires frame with ora #1"
+}
 
 ; ---- panel row, PANEL_SPRITES entries each -----------------------------------
 ; One hardware sprite each, all on PANEL_Y -- which is a constant, not a table, so they cannot
@@ -150,14 +155,39 @@ SPRITE_FRAME
     +panel_x 7, 252
 }
 
-PANEL_COLOR
-    !by $02, $02, $02, $07, $01, $01, $0d, $0d
-; The frames are the panel's live content -- the hitpoint or glyph each slot shows -- so they are the
-; one panel table last_irq has to read every frame.  That is why they live in zero page, seeded from
-; here the way sprite_y_init seeds SPRITE_Y.
-panel_frame_init
-    !by SPRITE_FRAMES_BASE+$00, SPRITE_FRAMES_BASE+$00, SPRITE_FRAMES_BASE+$00, SPRITE_FRAMES_BASE+$02
-    !by SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$06, SPRITE_FRAMES_BASE+$06
+; The colours and frames are immediates in +panel_row, and the frames are the panel's live content -- the hitpoint or
+; glyph each slot shows -- so they are written into the code: slot i's colour is the operand at PANEL_COLOR +
+; i*PANEL_STRIDE, its frame the one at PANEL_FRAME + i*PANEL_STRIDE.  That is a sta abs per change instead of a load
+; per slot per frame, and no table to seed.
+; A second panel layout goes here too.
+!macro panel_content_row {
+    +panel_content 0, $02, $00
+    +panel_content 1, $02, $00
+    +panel_content 2, $02, $00
+    +panel_content 3, $07, $02
+    +panel_content 4, $01, $04
+    +panel_content 5, $01, $04
+    +panel_content 6, $0d, $06
+    +panel_content 7, $0d, $06
+}
+
+PANEL_STRIDE = 10
+!macro panel_content .i, .color, .frame {
+.start
+    !if .i = 0 {
+PANEL_COLOR = * + 1
+    }
+    lda #.color
+    sta VIC_SPRITE_0_COLOR + .i
+    !if .i = 0 {
+PANEL_FRAME = * + 1
+    }
+    lda #SPRITE_FRAMES_BASE + .frame
+    sta SPRITE_PTR + .i
+    !if * - .start != PANEL_STRIDE {
+        !error "panel slot ", .i, " is ", * - .start, " bytes, PANEL_STRIDE says ", PANEL_STRIDE
+    }
+}
 
 ;-------------------------------------------------------------------------------
 ;   +scroll_sprites: SCROLL_SPRITES_U/D/L/R, placed by scroll.acme
@@ -166,9 +196,10 @@ panel_frame_init
 !macro scroll_sprites {
 ; camera moved towards larger map coordinates, so the world slides up
 SCROLL_SPRITES_U !zone {
+    ; the sbc never borrows -- a sprite is recycled at SPRITE_WRAP_TOP, long before it gets near 0 -- so one sec does
     ldx #SPRITES-1
--
     sec
+-
     lda SPRITE_Y, x
     sbc #SCROLL_SPEED
     sta SPRITE_Y, x
@@ -178,7 +209,7 @@ SCROLL_SPRITES_U !zone {
     ; anything that ran off the top is at the front of the order
 .recycle
     ldy SPRITE_ORDER
-    lda SPRITE_Y, y
+    lax SPRITE_Y, y         ; lda has no zp,y form, lax does; x is reloaded below
     cmp #SPRITE_WRAP_TOP
     bcs .done
     lda #SPRITE_WRAP_BOT
@@ -198,9 +229,10 @@ SCROLL_SPRITES_U !zone {
 }
 
 SCROLL_SPRITES_D !zone {
+    ; mirror image: the adc never carries, a sprite is recycled at SPRITE_WRAP_BOT, long before it gets near 255
     ldx #SPRITES-1
--
     clc
+-
     lda SPRITE_Y, x
     adc #SCROLL_SPEED
     sta SPRITE_Y, x
@@ -210,7 +242,7 @@ SCROLL_SPRITES_D !zone {
     ; mirror image: anything that ran off the bottom is at the back of the order
 .recycle
     ldy SPRITE_ORDER + SPRITES-1
-    lda SPRITE_Y, y
+    lax SPRITE_Y, y         ; lda has no zp,y form, lax does; x is reloaded below
     cmp #SPRITE_WRAP_BOT+1
     bcc .done
     lda #SPRITE_WRAP_TOP
@@ -282,17 +314,22 @@ rotate_sprite_slots
             cpx SPRITES_SHOWN
             bne .next_sprite
 .last_irq
+            !if r = 0 {
+multiplex_done                  ; the only copy of the frame's last exit; the other slots jump here
 !ifdef DEVELOP {
-            ldy VIC_RASTER
-            cpy #LAST_IRQ_LINE-2
-            bcc +
-            jam
+                ldy VIC_RASTER
+                cpy #LAST_IRQ_LINE-2
+                bcc +
+                jam
 +
 }
-            ldy #LAST_IRQ_LINE
-            sty VIC_RASTER
-            +set16 last_irq, VECTOR_IRQ
-            jmp irq_exit
+                ldy #LAST_IRQ_LINE
+                sty VIC_RASTER
+                +set16 last_irq, VECTOR_IRQ
+                jmp irq_exit
+            } else {
+                jmp multiplex_done
+            }
 .next_sprite
             lda VIC_SPRITE_0_Y + r*4 ; get y position of physical sprite
             ; The slot frees SPRITE_HEIGHT+1 lines on; if that is past the last
@@ -302,8 +339,7 @@ rotate_sprite_slots
             ; frame -- which is what stopped sprites reaching the bottom border.
             cmp #SPRITES_MAX_Y-(SPRITE_HEIGHT+1)
             bcs .last_irq       ; nothing left to do
-            clc
-            adc #SPRITE_HEIGHT+1 ; calculate when sprite will be done, see above diagram
+            adc #SPRITE_HEIGHT+1 ; the carry is clear, the bcs just said so ; calculate when sprite will be done, see above diagram
 
             tay                 ; y = triggerline for next sprite
             sbc VIC_RASTER      ; a = triggerline - rasterline - 1 (omit sec)
@@ -323,15 +359,18 @@ rotate_sprite_slots
             jmp irq_exit
 
 .next_irq
-            sta restore_registers + 1
-            stx restore_registers + 3
-            sty restore_registers + 5
+            +save_regs restore_registers
             ldx SPRITE_COUNTER
             !ifdef DEBUG {
                 stx VIC_BORDER
             }
 
 .display_sprite
+            ; self-modified: SPRITE_QUEUE, or SPRITE_ORDER itself when the frame shows every sprite, see +schedule_sprites
+            !if r = 0 { SPRITE_LIST_0 = *+1 }
+            !if r = 1 { SPRITE_LIST_1 = *+1 }
+            !if r = 2 { SPRITE_LIST_2 = *+1 }
+            !if r = 3 { SPRITE_LIST_3 = *+1 }
             ldy SPRITE_QUEUE, x
             inx
 
@@ -388,8 +427,7 @@ rotate_sprite_slots
             ; sprite frames
             lda SPRITE_FRAME, y
             sta SPRITE_PTR + r*2 + 1
-            clc
-            adc #1
+            ora #1              ; the frames are even, see SPRITE_FRAME
             sta SPRITE_PTR + r*2
 
             !if r = 0 {
@@ -419,14 +457,8 @@ rotate_sprite_slots
     lda #PANEL_X_MSB
     sta VIC_SPRITE_X_MSB
 
-    !for .i, 0, PANEL_SPRITES-1 {
-        lda PANEL_COLOR + .i
-        sta VIC_SPRITE_0_COLOR + .i
-        lda PANEL_FRAME + .i
-        sta SPRITE_PTR + .i
-    }
-    lda #0
-    sta VIC_SPRITE_MULTICOLOR
+    +panel_content_row
+    +set 0, VIC_SPRITE_MULTICOLOR
 }
 }
 
@@ -499,22 +531,23 @@ rotate_sprite_slots
     ; SPRITE_Y_SORTED = the sorted y values, contiguous, so the checks below are plain
     ; strided compares instead of another trip through SPRITE_ORDER
     !for .i, 0, SPRITES-1 {
-        ldy SPRITE_ORDER + .i
-        lda SPRITE_Y, y
+        ldx SPRITE_ORDER + .i
+        lda SPRITE_Y, x
         sta SPRITE_Y_SORTED + .i
     }
 
+    ; The checks count down, so a cmp that does not branch leaves the carry set for the next sbc: one sec per loop.
+
     ; 4 zones: slot n and slot n+SPRITE_SLOTS must not overlap, over the whole list
-    ldx #0
+    ldx #SPRITES - SPRITE_SLOTS - 1
+    sec
 -
     lda SPRITE_Y_SORTED + SPRITE_SLOTS, x
-    sec
     sbc SPRITE_Y_SORTED, x
     cmp #SPRITE_HEIGHT+1   ; the multiplexer frees a slot SPRITE_HEIGHT+1 lines on
     bcc .try_two_zones
-    inx
-    cpx #SPRITES - SPRITE_SLOTS
-    bne -
+    dex
+    bpl -
     ; The multiplexer also gives up the moment a slot it still needs holds a
     ; sprite too low to be reused (see .next_sprite), so the last sprite that
     ; still has a successor in its slot has to stay above that line.  Without
@@ -524,87 +557,58 @@ rotate_sprite_slots
     cmp #SPRITES_MAX_Y-(SPRITE_HEIGHT+1)
     bcs .try_two_zones
 
-    ldx #0                          ; stride 1, phase 0
-    ldy #SPRITES
-    jmp .schedule
+    ; every sprite: the list is SPRITE_ORDER as it stands, so the multiplexer reads that and nothing is copied
+    ldx #SPRITES
+    lda #<SPRITE_ORDER
+    bne .show                       ; always, SPRITE_ORDER is not at 0
 
 .try_two_zones
-    ; every 2nd sprite, so the pair that shares a slot is 2*SPRITE_SLOTS apart
+    ; every 2nd sprite, so the pair that shares a slot is 2*SPRITE_SLOTS apart; x = phase + 2*(SPRITE_SLOTS-1) down
+    ; to phase, and the loop ends with x = phase - 2
     lda SPRITE_PHASE
     and #1
-    tax                             ; phase
-    ldy #0
+    ora #2*(SPRITE_SLOTS-1)
+    tax
+    sec
 -
     lda SPRITE_Y_SORTED + 2*SPRITE_SLOTS, x
-    sec
     sbc SPRITE_Y_SORTED, x
     cmp #SPRITE_HEIGHT+1   ; the multiplexer frees a slot SPRITE_HEIGHT+1 lines on
     bcc .one_zone
-    inx
-    inx
-    iny
-    cpy #SPRITE_SLOTS
-    bne -
-    ; same bound as above, for the 8 entry list
-    lda SPRITE_PHASE
-    and #1
-    tax
-    lda SPRITE_Y_SORTED + 2*(SPRITES/2 - SPRITE_SLOTS - 1), x
+    dex
+    dex
+    bpl -
+    ; Same bound as above, for the SPRITES/2 entry list.  x is phase - 2, i.e. $fe or $ff, and the +2 on every
+    ; address below takes it back to phase: these are zp,x, which wraps inside the zero page.
+    lda SPRITE_Y_SORTED + 2*(SPRITES/2 - SPRITE_SLOTS - 1) + 2, x
     cmp #SPRITES_MAX_Y-(SPRITE_HEIGHT+1)
     bcs .one_zone
-
-    lda SPRITE_PHASE
-    and #1
-    tax                             ; stride 2, phase
-    ldy #SPRITES / 2
-    jmp .schedule
+    !for .i, 0, SPRITES/2-1 {
+        lda SPRITE_ORDER + 2*.i + 2, x
+        sta SPRITE_QUEUE + .i
+    }
+    ldx #SPRITES/2
+    bne .queue                      ; always
 
 .one_zone
     ; SPRITE_SLOTS sprites over SPRITE_SLOTS slots always fits
     lda SPRITE_PHASE
-    and #3
-    tax                             ; stride 4, phase
-    ldy #SPRITE_SLOTS
-
-.schedule
-    ; y = how many to show, x = phase; the stride follows from the count
-    sty SPRITES_SHOWN
-    cpy #SPRITES
-    beq .stride_one
-    cpy #SPRITES / 2
-    beq .stride_two
-
-    ; stride 4
-    ldy #0
--
-    lda SPRITE_ORDER, x
-    sta SPRITE_QUEUE, y
-    inx
-    inx
-    inx
-    inx
-    iny
-    cpy #SPRITE_SLOTS
-    bne -
-    jmp .scheduled
-
-.stride_two
-    ldy #0
--
-    lda SPRITE_ORDER, x
-    sta SPRITE_QUEUE, y
-    inx
-    inx
-    iny
-    cpy #SPRITES / 2
-    bne -
-    jmp .scheduled
-
-.stride_one
-    !for .i, 0, SPRITES-1 {
-        lda SPRITE_ORDER + .i
+    and #SPRITES/SPRITE_SLOTS - 1
+    tax
+    !for .i, 0, SPRITE_SLOTS-1 {
+        lda SPRITE_ORDER + SPRITES/SPRITE_SLOTS*.i, x
         sta SPRITE_QUEUE + .i
     }
-.scheduled
+    ldx #SPRITE_SLOTS
+
+.queue
+    lda #<SPRITE_QUEUE
+.show
+    ; x = how many to show, a = the list they are in, patched into the multiplexer's four list reads
+    stx SPRITES_SHOWN
+    sta SPRITE_LIST_0
+    sta SPRITE_LIST_1
+    sta SPRITE_LIST_2
+    sta SPRITE_LIST_3
 }
 }
