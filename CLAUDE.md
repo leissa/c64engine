@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 A Commodore 64 game engine written entirely in 6510 assembly for the **ACME** cross-assembler.
-It scrolls a full multicolor bitmap in all 8 directions using AGSP (FLD + line crunch + VSP), multiplexes 16 world
+It scrolls a full multicolor bitmap in all 8 directions using AGSP (FLD + line crunch + VSP), multiplexes up to 24 world
 sprites (two hardware sprites each, over 4 pairs) plus an 8-sprite panel row, streams tiles from a Zelda-style
 32×32-tile area, and plays music — all inside one cycle-exact raster interrupt chain.
 It ships as a 1 MiB EasyFlash cartridge.
@@ -95,10 +95,10 @@ Read it top to bottom and you have the image's layout.
 | file                  | content                                                                                 |
 | --------------------- | --------------------------------------------------------------------------------------- |
 | `config.acme`         | tunables, everything derived from them, and the cross-module assertions; emits no bytes |
-| `sprites.acme`        | all of the sprites: constants, tables, and the code as macros — see below               |
+| `actors.acme`         | the actors and the main loop: stick, movement, camera, display lists — as macros        |
+| `sprites.acme`        | the multiplexer and the panel row: constants, and the code as macros — see below        |
 | `init.acme`           | the start-up code at `CODE_START`, and `+init_screen`                                   |
-| `scroll.acme`         | `SCROLL_*`, and the camera clamp `+scroll_towards_*`                                    |
-| `joystick.acme`       | `JOYSTICK`: the stick read and the clamped scrolls it drives                            |
+| `scroll.acme`         | `SCROLL_*`                                                                              |
 | `raster.acme`         | the IRQ chain and `last_irq`, which place the sprite code                               |
 | `tiles.acme`          | `COPY_TILES`                                                                            |
 | `test/autopilot.acme` | `-DAUTOPILOT`/`-DSTICK_DIAGONALS`: the scripted sticks, the freeze and `AUTOPILOT_TBL`  |
@@ -107,9 +107,8 @@ Read it top to bottom and you have the image's layout.
 
 Code that lives in one file but runs from another's position is a macro, instantiated where it has always been emitted,
 because moving code shifts everything behind it, and with it page crossings the cycle counts depend on.
-So `init_screen` is placed by `engine.acme` after the modules, and the sprite code by its users: `+scroll_sprites_y`/`_x`
-by `scroll.acme`, `+multiplex_sprites` at the end of the IRQ chain, `+panel_row`/`+sort_sprites`/`+schedule_sprites` in
-`last_irq` and `+insert_sprite_routine` behind it, all by `raster.acme`.
+So `init_screen` and `+main_loop` are placed by `engine.acme` after the modules, and the sprite code by `raster.acme`:
+`+multiplex_sprites` at the end of the IRQ chain, `+take_frame` and `+panel_row` in `last_irq`.
 `raster.acme` still decides _when_ each runs; `sprites.acme` only says what it does.
 The split into these files was checked byte for byte — every build switch assembles to the same object as before — so a
 reorganisation like it should be too: `cmp` the `.obj` before and after, and only a change in emitted order needs
@@ -163,8 +162,8 @@ Stages, in order:
    of sprite travel; it shows as a ragged partial row under the panel. It is scroll-offset dependent, so **a full-screen
    screenshot at one scroll position does not clear a change here** — crop the strip under the panel and compare it
    across several autopilot stops.
-6. **`last_irq`** — the "off-screen" budget: `JOYSTICK`, `COPY_TILES`, `PLAY_SONG`, the panel row, an insertion-sort
-   pass over `SPRITE_ORDER` by `SPRITE_Y`, and the sprite scheduling for the next frame.
+6. **`last_irq`** — the "off-screen" budget: `+take_frame` (the camera step and the display list the main loop has
+   ready), `COPY_TILES`, `PLAY_SONG` and the panel row.
 
 `HARD_X`/`HARD_Y`/`SOFT_X`/`SOFT_Y` are not variables but `*+1` labels pointing at immediate operands inside the IRQ —
 self-modifying code is the norm here, not an exception.
@@ -184,32 +183,6 @@ which are the source (map) and destination (screen/bitmap/color) cursors for til
 from. The macro carries `.soft_direction` (`= .direction` vertically, `= -.direction` horizontally) for exactly this:
 anything reading or stepping `SOFT_*`/`HARD_X` keys off `.soft_direction`, everything else off `.direction`. Getting
 that wrong swaps the copy trigger between the two horizontal directions and is invisible in a screenshot.
-
-`+scroll_sprites_y`/`+scroll_sprites_x` (in `sprites.acme`, inlined into each scroll) keep the sprites pinned to the map: `SPRITE_X`/`SPRITE_Y` are screen
-coordinates, so a camera step has to move every sprite the other way. **All `SPRITES` world sprites scroll, with no
-exclusions** — the panel row is a disjoint set that `last_irq` writes straight into the hardware, so nothing here has to
-keep clear of it. What the world sprites must not do is come up past the line the multiplexer can first reach, and that
-is what the `SPRITE_WRAP_TOP` bound enforces. `SPRITE_X` is half resolution (`last_irq` does an `asl`), so it only steps
-on every second pixel of camera travel.
-
-**Recycling a sprite must reposition it in `SPRITE_ORDER` by hand.** Shifting every sprite by the same amount leaves the
-sorted order intact, but a sprite that wraps travels from one end of the Y range to the other and has to travel the
-whole length of `SPRITE_ORDER` with it. Left to the insertion sort in `last_irq` that is its O(n²) case, and it cost
-**~26 raster lines** of off-screen budget for a single wrap — measured, not estimated. So the wrap moves the
-entry in `SPRITE_ORDER` directly and the sort then finds nothing to do. `SPRITE_WRAP_MARGIN` exists because the order
-read there is the one sorted at the end of the _previous_ frame, so a wrap can be noticed a frame or two late.
-
-`SPRITE_WRAP_MARGIN` is what sets the top edge: a sprite is recycled at `SPRITE_MULTIPLEX_START + SPRITE_WRAP_MARGIN`,
-so the margin is exactly the band below the panel row where a sprite is gone instead of sliding out of view. It was 4 on
-the theory that the four slots fill in sequence and the last one needs room; that turns out not to be the binding
-constraint (see the sprite-placement measurement under _Testing_), and it is now `3 * SCROLL_SPEED`. What stops it going
-lower is the off-screen budget, not placement: at 2 the frozen autopilot frames at stops 60 and 90 sit right on the
-limit — they jam with the `SPRITE_DROPPED` tracking compiled in and pass without it. One raster line is not worth being
-unable to instrument the frame, so 3 it is. So `SPRITE_WRAP_TOP` is `SPRITE_MULTIPLEX_START + 3*SCROLL_SPEED` = 88.
-It is a pop,
-not a slide, and it stays one: the sprite is 21 rows tall, so its body covers the top of the map whatever its top row is
-doing. Hiding it needs the mask below, and lowering it further needs `SPRITE_MULTIPLEX_START` to move, which it cannot —
-see stage 5 of the IRQ chain.
 
 The tunable constraints that used to be comments are now `!error` assertions at the top of the file:
 `(SCROLL_ROWS-1) % TILE_ROWS` and `(SCROLL_COLS-1) % TILE_COLS` must be zero, because the direction-reversal cursor
@@ -263,9 +236,8 @@ One thing follows: **a map index means nothing outside its own area**, so nothin
 
 **The camera is real state**: `CAMERA_X`/`CAMERA_Y` in `lib/mem.acme`, and it is **the map position at the top left of
 what is visible, in units of 2 pixels**, the only step it ever takes, so a byte per axis is enough: 0-231 and 0-173.
-The map pixel is `2*CAMERA_X + CAMERA_X_ODD`; the odd pixel comes from the start position and never changes. It only exists to clamp the scroll — `JOYSTICK` guards each of its four `SCROLL_*` calls
-with `+scroll_towards_max` / `+scroll_towards_zero`, which skip the scroll at the bound and otherwise step the camera by
-one unit.
+The map pixel is `2*CAMERA_X + CAMERA_X_ODD`; the odd pixel comes from the start position and never changes. It follows the hero, one
+unit a frame at most, within its bounds; see _Actors_.
 
 Because it is the visible picture's corner, the bounds are simply 0 and the map's size less `VISIBLE_W`×`VISIBLE_H`:
 every pixel of the area can be shown and no pixel outside it ever is. `VISIBLE_W` = 304 and `VISIBLE_H` = 165 are
@@ -286,7 +258,7 @@ What those cells show is the opposite edge of the area, and no camera position d
 
 Four things about the clamp that are not obvious:
 
-- **`init_screen` deliberately bypasses it**, calling `SCROLL_L` directly. The startup fill scrolls a whole
+- **`init_screen` knows nothing of the camera**, calling `SCROLL_L` directly. The startup fill scrolls a whole
   screen width and must not be clamped; `CAMERA_*_INIT` is then written after the fill to match where it left the
   camera.
 - **The camera keeps the parity of `CAMERA_*_INIT_PX`**, and `CAMERA_*_MAX` is rounded down to it. So a bound of the other parity costs a pixel of map at that edge and never shows
@@ -314,7 +286,7 @@ the FLD/crunch loop to carry a per-line cycle count.
 than merely wrong — and saves the `lda` a cycle, since an immediate is 2 and an absolute load 4.
 **The X positions are a compile-time list, not a table.** `+panel_x_row` in `sprites.acme` names one 9-bit X per sprite
 and the assembler splits each into the `$d000+2i` immediate and its bit of the `$d010` msb byte — the same
-asl-and-take-the-carry split the multiplexer does for `SPRITE_X`, except `SPRITE_X` moves every frame and the panel does
+asl-and-take-the-carry split the multiplexer does for `SPRITE_LIST_X`, except that one moves every frame and the panel does
 not, so there is no reason to pay for the shift eight times a frame. Doing it at runtime instead would cost **+48
 cycles**, because accumulating the carries needs a `rol` into a zero-page byte per sprite. It also removes the second
 table: nothing can now disagree with `PANEL_X_MSB`, and a position outside 9 bits is an `!error`.
@@ -351,58 +323,58 @@ reach the VSP or the soft-scroll release, which polls for a fixed line rather th
 The assertion `SPRITE_FLOOR > AGSP_END` is the one that guards correctness rather than screen area: a world sprite
 going DMA-active _inside_ the band would make the per-line steal vary and mistime the whole AGSP.
 
-`SPRITES` (16) are the world sprites below that, two hardware sprites each — a hires overlay over a multicolour one —
-multiplexed over `SPRITE_SLOTS` (4) pairs. `VIC_SPRITE_MULTICOLOR` is flipped between the two: `last_irq` clears it for
-the panel row, the multiplexer sets `%10101010` when it takes over (safe, because the panel row ends at `AGSP_END`, well
-above the soft-scroll release line).
+The world sprites are below that, two hardware sprites each — a hires overlay over a multicolour one — multiplexed over
+`SPRITE_SLOTS` (4) pairs. `VIC_SPRITE_MULTICOLOR` is flipped between the two: `last_irq` clears it for the panel row, the
+multiplexer sets `%10101010` when it takes over (safe, because the panel row ends at `AGSP_END`, well above the
+soft-scroll release line).
+
+**The multiplexer shows a display list and knows nothing else.** There are two at `SPRITE_LISTS`, `SPRITE_LISTS_FLIP`
+apart: y, x, the two colours and the frame, up to `SPRITES` (24) entries sorted by y. The main loop writes one while the
+other is on screen, and `last_irq` swaps them, which is only a different start index.
+A list never starts above `SPRITE_FIRST_Y` = 88, so a sprite leaving at the top pops rather than slides: hiding that needs
+the mask below, and `SPRITE_MULTIPLEX_START` cannot move, see stage 5 of the IRQ chain.
 
 Which half of a pair is which follows from that `%10101010` and from sprite priority, and it is what the otherwise
-opaque `SPRITE_COLOR_A`/`SPRITE_COLOR_B` naming rests on. Pair _r_ owns hardware sprites `2r` and `2r+1`:
+opaque `ACTOR_COLOR_A`/`ACTOR_COLOR_B` naming rests on. Pair _r_ owns hardware sprites `2r` and `2r+1`:
 
 |       | hardware sprite | mode        | frame              | colour                       |
 | ----- | --------------- | ----------- | ------------------ | ---------------------------- |
-| back  | `2r+1` (odd)    | multicolour | `SPRITE_FRAME`     | `SPRITE_COLOR_A` → its `%10` |
-| front | `2r` (even)     | hires       | `SPRITE_FRAME + 1` | `SPRITE_COLOR_B`             |
+| back  | `2r+1` (odd)    | multicolour | `ACTOR_FRAME`      | `ACTOR_COLOR_A` → its `%10`  |
+| front | `2r` (even)     | hires       | `ACTOR_FRAME + 1`  | `ACTOR_COLOR_B`              |
 
 The even sprite is in front because lower sprite numbers win priority, so the hires half overlays the multicolour one.
 The multicolour `%01` and `%11` colours are not per sprite — they are `VIC_SPRITE_MULTICOLOR_01`/`_11`, written once at
 startup (brown and grey).
 
-**The sort leaves the y values in `SPRITE_Y_SORTED`**, which the zone checks below read, so they are gathered once.
-What is unrolled is the walk over an already sorted list, the normal case; an element out of place goes through
-`insert_sprite`.
-The scripted runs hardly reach that path, so a change to it needs its own test: a small `.prg` that sorts random
-`SPRITE_Y` tables and `jam`s on a wrong order takes minutes to write.
+### Actors — `actors.acme`
 
-**Scheduling is decided in `last_irq`, before the frame is drawn.** A slot is busy for `SPRITE_HEIGHT` lines, so
-sprite _n_ of the display list can only use slot `n % SPRITE_SLOTS` if it is that far below sprite `n-SPRITE_SLOTS`.
-The old code discovered this the hard way and dropped whatever it could not place — sprites blinking out at random
-whenever they clustered in Y. Now the list is thinned until it fits:
+**An actor is what the game logic sees, a sprite is what the multiplexer shows**, and data only goes from the first to
+the second. An actor has a position in the area that does not change when the camera moves; a sprite is a screen
+position, a frame and two colours for one frame. There can be far more actors than sprites.
 
-| zones | shown per frame      | each sprite appears |
-| ----- | -------------------- | ------------------- |
-| 4     | all 16               | every frame         |
-| 2     | every 2nd in Y order | every 2nd frame     |
-| 1     | every 4th in Y order | every 4th frame     |
+**Everything in the world counts in units of 2 pixels**, like the camera: actor y is a byte, 0-255. x is 0-383, so
+`ACTOR_X` counts double units and `ACTOR_X_ODD` has the odd one in bit 7; visibility needs only `ACTOR_X`. Raster lines
+start below the conversion: `SPRITE_LIST_Y` is in lines because the multiplexer compares it with `VIC_RASTER`.
+The conversion's offsets, `SCREEN_OFFSET_X`/`_Y`, derive from the camera's calibration and are checked pixel for pixel.
+Slow actors do not move every frame: `ACTOR_SPEED` is a pattern of 8 frames.
 
-Thinning **in Y order, not by sprite id**, is the point: it halves the density of a cluster instead of leaving its
-members to collide. One zone is always feasible — `SPRITE_SLOTS` sprites over `SPRITE_SLOTS` slots — so the chain
-terminates and nothing ever vanishes; it just degrades to a steady, controlled flicker. `SPRITES_SHOWN` is how many
-entries the multiplexer walks, `SPRITE_PHASE` picks the phase. The list it walks is patched into its four `ldy list,x`
-operands (`SPRITE_LIST_0`..`_3`): `SPRITE_QUEUE` when the list is thinned, and `SPRITE_ORDER` itself in the common
-all-sprites case, which saves copying it.
+**The logic runs in the main loop, not in an interrupt**, in the time the raster chain leaves over. `FRAME_READY` hands
+the camera step and the finished list to `last_irq` together, so the picture and its sprites cannot disagree. Logic that
+is late costs the game a step and never the raster timing. The code there must not use a 7 cycle instruction
+(`inc abs,x` and the like, the stabilisation at `LINE_0` allows for 6) and must leave `$01` alone.
 
-Because the phase advances in `last_irq`, a clustered layout would keep the screen changing after the autopilot has
-frozen `JOYSTICK`, which would break the reproducibility `make regress` depends on — hence `AUTOPILOT_FROZEN`, which
-stops the phase too.
+**`ACTOR_ORDER` is sorted by world y**, not by screen y, so scrolling and actors coming into view leave it alone and one
+insertion pass a frame is cheap. Sorting by screen y made one sprite leaving at the top cost ~26 raster lines.
 
-The invariant worth re-checking after any change here is that the multiplexer places _every_ scheduled sprite, i.e.
-the `.last_irq` "too late" path is now unreachable. Verified by stashing X at that exit and comparing it against
-`SPRITES_SHOWN` in `last_irq`, over Y spacings from 8 down to 0.
+**The list is thinned until it fits, in the main loop.** A slot is busy for `SPRITE_HEIGHT` lines, so sprite _n_ of the
+list can only use slot `n % SPRITE_SLOTS` if it is that far below sprite `n-SPRITE_SLOTS`, _and_ the multiplexer has had
+`SPRITE_SETUP_LINES` for it after the one before. If not, the list takes every 2nd, 4th, 8th ... sprite in y order and
+the others on the following frames, by `SPRITE_PHASE`. Thinning **in y order, not by actor**, halves the density of a
+cluster instead of leaving its members to collide; `SPRITE_SLOTS` sprites always fit, so nothing ever vanishes.
+Leaving out the set-up time is what an earlier version did: with slots coming free together, sprites were skipped or
+showed their first lines at the old x. Evenly staggered test sprites never showed it.
 
-The _other_ "too late" exit — the one in `.display_sprite`, which skips a single sprite and carries on — is reachable
-by design, and how far down the screen it reaches is what decides the top edge. Measured: nowhere that shows.
-See _Measuring sprite placement_ under _Testing_.
+The phase only advances with the game, so a frozen autopilot freezes the flicker too, which `make regress` depends on.
 
 ### The band can hide sprites — `$d01b` over invalid mode
 
@@ -575,19 +547,19 @@ the export does not carry them and the engine has no notion of one.
 
 **`spr/<name>.raw` and `spr/<name>.acme` are export output**, written by the editor's Ctrl+E or `tools/c64sprite.py export <name>` and checked in
 like the area's files; `make check-assets` compares them.
-Slot _n_ is frames `2n` (multicolour) and `2n+1` (overlay), i.e. `SPRITE_FRAMES_BASE + 2n` in `SPRITE_FRAME`, and the
+Slot _n_ is frames `2n` (multicolour) and `2n+1` (overlay), i.e. `SPRITE_FRAMES_BASE + 2n` in `ACTOR_FRAME`, and the
 `.raw` ends with the last used slot.
 `engine.acme` loads all of `spr/hero.raw` — another set means changing that `!bin` and the `!source` of
 `spr/hero.acme` — and fills the frames up to
-`TEST_FRAMES_END` with test patterns, because the `SPRITE_FRAME` table points at them.
+`TEST_FRAMES_END` with test patterns, because the test actors use them.
 
 **The colours reach the engine as constants in `spr/<name>.acme`.**
 `%01` and `%11` are `SPRITE_MULTICOLOR_01`/`_11`, one pair for the whole screen: two sets in one build have to agree on
 them, and ACME rejects the second definition if they do not.
 Every used slot defines `HERO_<SPRITE>_FRAME`, `_COLOR_A` (`%10`) and `_COLOR_B` (the overlay), named after the sprite, or
 its slot number if it has no name.
-`%10` and the overlay's colour belong to a world sprite, not to a frame, so which sprite uses which constants is still the
-tables in `sprites.acme`, by hand; only sprites 7 and 8 do so far, the others are test sprites.
+`%10` and the overlay's colour belong to an actor, not to a frame, so which actor uses which constants is `+actor_table` in
+`actors.acme`, by hand.
 Naming or renaming a sprite renames its constants, and the build then stops at the old name rather than showing the wrong
 sprite.
 
@@ -698,7 +670,7 @@ Its `petscii()` reproduces the `EF-Name:` magic from section 6 as a plain case s
 ### Tunables — `config.acme`
 
 `SCROLL_SPEED` is **not** a tunable any more: it is fixed at 2, four soft scroll steps per char, and the copy
-scheduling and the half-resolution `SPRITE_X` step both assume it.
+scheduling and the 2 pixel units of the camera and the actors all assume it.
 
 `SPRITES`, `PANEL_SPRITES`, `SPRITE_SLOTS`, `TILE_COLS`/`TILE_ROWS`, `SPRITES_MAX_Y`, `TILES`,
 `COPY_*_FRAMES`. These feed `!if`/`!for` conditionals throughout `raster.acme` and `tiles.acme` that generate
@@ -716,10 +688,9 @@ ring_.
 it is the plane stride of the tile bins, so changing it means re-striding all three of them by hand — the sizes are asserted, so the build stops you rather than the screen.
 It also wants to stay a power of two with `TILE_COLOR`/`TILE_SCREEN`/`TILE_PIXELS` aligned to it; see _Tile copying_ for the two raster lines that hangs on.
 
-The sprite three are less free than they look, and the assertions in `config.acme` say so: `SPRITES` must be **0 or
-exactly `4 * SPRITE_SLOTS`** (so 16 today) because the 4/2/1 thinning chain assumes `SPRITE_ZONES_MAX` is 4, and
-`PANEL_SPRITES` must be exactly `2 * SPRITE_SLOTS`, i.e. cover all eight hardware sprites. `SPRITES = 4` assembles as
-far as the `SPRITE_ZONES_MAX` check and then fails there — that is the assertion doing its job, not a bug.
+`SPRITES` is only how many entries a display list has: 0, or up to 25, because two lists share a page.
+`PANEL_SPRITES` must be exactly `2 * SPRITE_SLOTS`, i.e. cover all eight hardware sprites.
+How many actors there are is `ACTORS` in `lib/mem.acme`, and what limits that is time in the main loop.
 
 ## Conventions
 
@@ -784,8 +755,7 @@ placed at a fixed page outside the code segment by `lib/mem.acme`, because 256 b
 push a `-DAUTOPILOT` build past `SONG_DATA`) is the scripted stick: each direction alone, both diagonals, and three direction-reversal patterns — reversals matter
 because they re-seed the copy counter and jump the cursor to the opposite edge while a copy is still in flight.
 
-**The autopilot freezes `JOYSTICK` completely once it has replayed `AUTOPILOT_FRAMES` frames** — no scroll, no colour
-cycling. That is not cosmetic: with the engine still animating, the exit screenshot depends on which cycle the emulator
+**The autopilot freezes the main loop once it has replayed `AUTOPILOT_FRAMES` frames** — no actor and no scroll moves. That is not cosmetic: with the engine still animating, the exit screenshot depends on which cycle the emulator
 happens to be stopped on and the same binary produces different images run to run. Don't remove the freeze.
 
 Two things this has already established, so don't re-derive them: rapid direction reversal and diagonal scrolling are
@@ -838,6 +808,7 @@ Speed 1 is gone now, so only the speed-2 rows still describe the engine. Referen
 | copy works on the per-axis cursors in place | 2             | line 33       |
 | + scheduling, panel immediates, tail calls  | 2             | line 29       |
 | sort fills `SPRITE_Y_SORTED`, checks unrolled | 2           | line 24       |
+| actors: sort and scheduling in the main loop  | 2           | line 6        |
 
 The `TILES` 128 row and the one above it are one build apart and were each confirmed by a repeat pass, so they also calibrate the two workloads against each other:
 the alternating stick is the harsher of the two, and the old ~43 reading was optimistic.
@@ -908,17 +879,25 @@ skipped, plus one.
 acme -DSYSTEM=64 -DDEVELOP=1 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=240 -DSPRITE_DROP_LIMIT=43 -f cbm -o ap.prg src/engine.acme
 ```
 
-The answer, over the whole autopilot and over 5000 frames of constant down+right, is **42** — thirteen lines above
-the first visible line, and forty above the top of the map.
-Unchanged from `SPRITE_WRAP_MARGIN` 4 down to 2.
-So the multiplexer places every sprite that could be seen, and the top edge is set by the wrap threshold alone;
-`SPRITE_WRAP_MARGIN` is the knob, not the placement code.
+With `-DSTICK_DIAGONALS` over 200M cycles the answer is that **no sprite is ever skipped**: a limit of 1 passes.
+`SPRITE_DROPPED` has to start at 0, which `+init_actors` does; it used to be whatever BASIC had left there.
+Skipping is not the only way to be late. A sprite set up a line or two too late shows its first lines at its slot's old
+x, which only a picture gives away: compare exit screenshots with a render of the area and the predicted sprites, with
+rows of four sprites as close as the scheduler lets them. That is how `SPRITE_SETUP_LINES` = 2 was checked.
 
-It is opt-in rather than part of `-DDEVELOP` for a reason worth remembering:
-the tracking costs a handful of cycles on a path the budget has no room for, and compiling it in is by itself enough
-to push `SPRITE_WRAP_MARGIN = 2` from passing to jamming.
-Which is also the warning — **this harness perturbs what it measures.**
-Confirm any budget-adjacent result with the tracking compiled out.
+### Measuring the main loop
+
+`-DLOGIC_WASTE=n` burns n times about 65 cycles in every pass of the main loop and makes `last_irq` jam when a frame is
+not ready in time, so the highest n that does not jam is the time left in the worst frame:
+
+```bash
+acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o ap.prg src/engine.acme
+```
+
+With the 32 test actors that is 15, about 1000 cycles: moving, sorting and converting them takes most of what there is, so
+game logic beyond that needs fewer active actors or cheaper code.
+Before any of it the worst frame left the main loop about 6000 cycles, with the sort and the scheduling still in
+`last_irq`.
 
 ### Measuring the visible window
 
@@ -928,7 +907,7 @@ and says how to read it.
 
 For any other question of the form "what is actually on screen", where the art matters, the older recipe still works:
 
-1. Force a stick direction (`sed` the `lda CIA1_DATA_PORT_A` in `joystick.acme`) and run until the camera **parks at a
+1. Force a stick direction (`sed` the `lda CIA1_DATA_PORT_A` in `actors.acme`) and run until the camera **parks at a
    clamp**. The position is then exact and frame timing stops mattering, which is what makes this reproducible where
    `-exitscreenshot` normally is not.
 2. Render the whole area from `map.bin` plus the tileset, quantise both images to palette indices, and slide the render
@@ -981,7 +960,7 @@ x64sc -warp -sounddev dummy -autostartprgmode 1 -limitcycles 22000000 -exitscree
 
 `-DDEBUG=1` (part of `make dev`'s default `DEV_FLAGS`) turns on:
 
-- `VIC_BORDER` colour bands marking where `JOYSTICK`, `COPY_TILES`, sprite sorting, and multiplexing run — this is how
+- `VIC_BORDER` colour bands marking where `+take_frame`, `COPY_TILES` and multiplexing run — this is how
   you see the raster budget.
 - Text/40-col-ish VIC control values instead of multicolor bitmap mode.
 - `!warn` output for the code/frame end addresses and wasted bytes before `IRQ`.

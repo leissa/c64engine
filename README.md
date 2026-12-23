@@ -65,19 +65,27 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
 
   The AGSP band costs a fixed **25 raster lines** of screen space at the top of the frame, and the hand-timed part of
   the frame runs from raster line 45 to the soft-scroll release at line 82.
-  Everything else — joystick, tile copying, music, sprite bookkeeping — runs in the off-screen budget, from line 242
-  through the vertical blank to line 44 of the next frame.
+  Tile copying, music and the scrolling itself run in the off-screen budget, from line 242 through the vertical blank to
+  line 44 of the next frame.
+
+- Actors
+
+  The game logic knows **actors**, which live at a position in the area and do not care about the camera; the 32 in the
+  demo wander around, and the joystick moves the first one, which the camera follows.
+  Their code runs in the main loop, outside the interrupts, and turns the visible ones into sprites every frame.
+  When it is late the game skips a step, and the raster timing does not notice.
+  See `src/actors.acme`.
 
 - Sprite multiplexer
 
-  **16 world sprites**, each built from two hardware sprites: a multicolor sprite with a single-color hires sprite
+  **Up to 24 world sprites** a frame, each built from two hardware sprites: a multicolor sprite with a single-color hires sprite
   overlaid on top, for more colors and better resolution.
-  They are multiplexed over **4 hardware pairs** and pinned to the map, so they scroll with the world.
+  They are multiplexed over **4 hardware pairs**.
   `tools/phantombild.py` draws both halves as one picture; its sets are in `assets/sprites/`, and Ctrl+E exports the
   frames to `spr/`.
 
-  When sprites cluster in Y and 4 pairs cannot cover them all, the display list is thinned in Y order — all 16 every
-  frame, else every 2nd on alternate frames, else every 4th over four frames — instead of dropping whichever sprite
+  When sprites cluster in Y and 4 pairs cannot cover them all, the display list is thinned in Y order — all of them every
+  frame, else every 2nd on alternate frames, else every 4th over four frames, and so on — instead of dropping whichever sprite
   happens not to fit.
   Nothing ever blinks out; the density degrades evenly.
 

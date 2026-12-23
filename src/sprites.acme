@@ -1,46 +1,20 @@
-; Everything about the sprites: the constants, the tables, and the code.
+; Everything about the sprites below the actors: the multiplexer that shows a display list, and the panel row.
 ;
-; engine.acme sources this at SPRITE_DATA, where only the tables emit bytes.  The code is macros, instantiated where it
-; has always run -- the scrolling in scroll.acme, the multiplexer and last_irq's share in raster.acme -- because
-; raster.acme owns the timing, and because moving code shifts everything behind it, and with it the page crossings the
-; cycle counts depend on.
+; engine.acme sources this before any code and it emits nothing: the code is macros, instantiated in raster.acme, which
+; owns the timing.
+;
+; What the multiplexer shows is one of the two display lists at SPRITE_LISTS: up to SPRITES entries, sorted by y, already
+; thinned to what fits.  The main loop writes the other one meanwhile, see actors.acme, and last_irq swaps them.
+; The lists are SPRITE_LISTS_FLIP bytes apart, so which one is shown is just where the index starts.
 
-;-------------------------------------------------------------------------------
-;   world-fixed sprites
-;
-;   SPRITE_X/SPRITE_Y hold *screen* coordinates -- last_irq and the multiplexer copy
-;   them straight into the VIC registers -- so pinning a sprite to the map means
-;   stepping every sprite the opposite way whenever the camera moves.
-;
-;   The panel row is a separate set written straight into the hardware by
-;   last_irq, so nothing here has to keep clear of it -- all SPRITES world
-;   sprites scroll.  What they must not do is come up past the line the
-;   multiplexer can first reach: it only starts once the soft scroll has been
-;   issued, so a sprite above SPRITE_WRAP_TOP could never be placed in time.
-;
-;   **Recycling a sprite has to fix SPRITE_ORDER itself.**  Shifting every sprite by the
-;   same amount leaves the SPRITE_ORDER order intact, but a sprite that wraps travels
-;   from one end of the range to the other and so has to travel the whole length
-;   of the order with it.  Left to the insertion sort in last_irq that is its
-;   O(n^2) case -- measured at ~26 raster lines of the off-screen budget for a
-;   single wrap, against a total budget of 47 lines.  So the wrap moves the
-;   sprite in SPRITE_ORDER directly, which keeps the order sorted and leaves the sort
-;   with nothing to do.  Do not "simplify" this back into a plain bounds check.
-;
-;   The order is the one last_irq sorted at the end of the previous frame, so the
-;   sprite examined here can be off by a position or two (the joystick nudges one
-;   sprite independently).  A missed wrap is picked up on the next frame, which
-;   is what SPRITE_WRAP_MARGIN covers.
-;-------------------------------------------------------------------------------
-
-; The soft scroll is issued at SPRITE_MULTIPLEX_START and the multiplexer runs after it,
-; so SPRITE_WRAP_TOP is as high as a sprite can be and still be placed in time.  A
-; sprite cannot slide out from *behind* the panel row -- the hardware is busy
-; with it until SPRITES_TOP_Y+SPRITE_HEIGHT -- so this edge always pops.
+; The first y a list may hold.  The soft scroll is issued at SPRITE_MULTIPLEX_START and the multiplexer runs after it, and
+; it needs some lines to get the first sprites out, which is what SPRITE_FIRST_MARGIN is for.
+; A sprite cannot slide out from *behind* the panel row -- the hardware is busy with it until SPRITES_TOP_Y+SPRITE_HEIGHT --
+; so this edge always pops.
 ;
 ; **The release must stay a whole text row past the band.**  It looks like slack
 ; -- the band ends at AGSP_END = 75 and the panel frees the hardware at SPRITE_FLOOR
-; = 82, so releasing at 76 would win six lines of sprite travel -- and it does not
+; = 76, so releasing at 76 would win six lines of sprite travel -- and it does not
 ; work: the release writes YSCROLL, and a write landing inside the row that is
 ; still being fetched can assert the bad line condition a second time in that row,
 ; so it gets re-fetched from a shifted VC and the map's first 0-7 lines come out
@@ -50,77 +24,34 @@
 ; depends on SOFT_Y -- so a full-screen screenshot at one scroll position is not
 ; enough to clear a change here.  Crop the strip under the panel and compare it
 ; across several autopilot stops.
-;
-; SPRITE_WRAP_MARGIN is what a sprite is recycled *above* SPRITE_MULTIPLEX_START, and the
-; only thing it has to cover is the wrap being noticed late: the order consulted
-; is the one sorted at the end of the previous frame, so a wrap can be seen up to
-; two frames late and the sprite travels SCROLL_SPEED = 2 lines in each of them.
-;
-; It used to be 4 on the theory that the four slots fill in sequence and the last
-; one needs room.  Measured, that is not the binding constraint: instrument the
-; "too late" exit in raster.acme (see SPRITE_DROPPED) and the largest y ever skipped
-; is 42, thirteen lines above the first visible line, unchanged from margin 4 all
-; the way down to margin 2 -- over the autopilot and over 5000 frames of constant
-; down+right.  The multiplexer places everything that can be seen.
-;
-; What stops it going lower still is raster time, not placement.  2 assembles and
-; runs, but it puts the frozen autopilot frames at stops 60 and 90 right on the
-; budget: with the SPRITE_DROPPED tracking compiled in they jam in the LINE_0
-; stabilisation check, without it they pass.  Sitting that close to the edge buys
-; one raster line and costs the room to instrument anything, so this stays at 3,
-; which is clean over the whole autopilot and over 5000 frames of constant
-; down+right, tracking on or off.  Below 3, budget first, then this constant.
-;
-; SPRITE_WRAP_BOT is one line *past* the display window, so a recycled sprite
-; starts out completely hidden in the bottom border and slides into view a line
-; at a time.  It may sit below SPRITES_MAX_Y: that bound is tested against the
-; sprite a slot *already holds*, not the one arriving, and the arriving sprite is
-; written long before the raster reaches it.
 SPRITE_MULTIPLEX_START = FIRST_BADLINE+SCREEN_ROWS+8+1
-!ifndef SPRITE_WRAP_MARGIN {       ; -D-overridable so it can be swept, see above
-SPRITE_WRAP_MARGIN = 3 * SCROLL_SPEED
+!ifndef SPRITE_FIRST_MARGIN {       ; -D-overridable so it can be swept
+SPRITE_FIRST_MARGIN = 6
 }
-SPRITE_WRAP_TOP = SPRITE_MULTIPLEX_START + SPRITE_WRAP_MARGIN
-SPRITE_WRAP_BOT = DISPLAY_BOT + 1
+SPRITE_FIRST_Y = SPRITE_MULTIPLEX_START + SPRITE_FIRST_MARGIN
 
 !if SPRITES != 0 {
-  !if SPRITE_WRAP_MARGIN < 2 * SCROLL_SPEED {
-    !error "SPRITE_WRAP_MARGIN (", SPRITE_WRAP_MARGIN, ") leaves no room at SCROLL_SPEED ", SCROLL_SPEED
-  }
-  !if SPRITE_WRAP_TOP < SPRITES_TOP_Y + SPRITE_HEIGHT {
-    !error "SPRITE_WRAP_TOP (", SPRITE_WRAP_TOP, ") would overlap the panel row"
-  }
-  !if SPRITE_WRAP_BOT > DISPLAY_BOT + 1 {
-    !error "SPRITE_WRAP_BOT (", SPRITE_WRAP_BOT, ") is below the display window, so a recycled sprite would stay invisible"
+  !if SPRITE_FIRST_Y < SPRITES_TOP_Y + SPRITE_HEIGHT {
+    !error "SPRITE_FIRST_Y (", SPRITE_FIRST_Y, ") would overlap the panel row"
   }
 }
 
-;-------------------------------------------------------------------------------
-;   tables
-;-------------------------------------------------------------------------------
+; Raster lines the multiplexer needs to set up one sprite.  Measured: 2 places every sprite in time, also when all four
+; slots come free on the same line, see "Measuring sprite placement" in CLAUDE.md.  The main loop thins a list that does not leave it that much, see +write_sprite_list.
+!ifndef SPRITE_SETUP_LINES {
+SPRITE_SETUP_LINES = 2
+}
 
-; ---- world sprites, SPRITES entries each -------------------------------------
-; sprite_y_init/sprite_x_init seed SPRITE_Y/SPRITE_X in zero page, where the scroll steps them with zp,x; the rest are
-; only read with abs,y, which has no zero page form, so they stay here.
-; SPRITE_X is half resolution -- the multiplexer does an asl and takes the msb from
-; the carry -- so one unit is two pixels.
-sprite_y_init
-    !by $64, $6c, $74, $7c, $88, $90, $98, $a0, $a8, $b0, $b8, $c0, $c8, $d0, $d8, $e0
-sprite_x_init
-    !by $50, $60, $70, $80, $10, $20, $30, $40, $50, $60, $70, $80, $10, $20, $30, $40
-; sprites 7 and 8 show the hero set, by the constants its export defines in spr/hero.acme; the others are test sprites
-SPRITE_COLOR_A
-    !by $04, $05, $06, $07, $08, $09, $0a, HERO_0_COLOR_A, HERO_1_COLOR_A, $0d, $0e, $0f, $00, $01, $02, $03
-SPRITE_COLOR_B
-    !by $0b, $0a, $09, $08, $07, $06, $05, HERO_0_COLOR_B, HERO_1_COLOR_B, $02, $01, $00, $0f, $0e, $0d, $0c
-SPRITE_FRAME
-    !by SPRITE_FRAMES_BASE+$08, SPRITE_FRAMES_BASE+$0a, SPRITE_FRAMES_BASE+$0c, SPRITE_FRAMES_BASE+$0e
-    !by SPRITE_FRAMES_BASE+$10, SPRITE_FRAMES_BASE+$12, SPRITE_FRAMES_BASE+$14, HERO_0_FRAME
-    !by HERO_1_FRAME, SPRITE_FRAMES_BASE+$1a, SPRITE_FRAMES_BASE+$1c, SPRITE_FRAMES_BASE+$1e
-    !by SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$04, SPRITE_FRAMES_BASE+$06
-; the hires half is the next frame up, which the multiplexer gets with ora #1: every entry has to be even
-!if SPRITE_FRAMES_BASE & 1 {
-    !error "SPRITE_FRAMES_BASE must be even, the multiplexer adds the hires frame with ora #1"
+; The columns of a list.  x is half resolution -- the multiplexer does an asl and takes the msb from the carry -- so one
+; unit is two pixels.
+SPRITE_LISTS_FLIP   = $80
+SPRITE_LIST_Y       = SPRITE_LISTS
+SPRITE_LIST_X       = SPRITE_LISTS + 1*SPRITES
+SPRITE_LIST_COLOR_A = SPRITE_LISTS + 2*SPRITES
+SPRITE_LIST_COLOR_B = SPRITE_LISTS + 3*SPRITES
+SPRITE_LIST_FRAME   = SPRITE_LISTS + 4*SPRITES
+!if 5*SPRITES > SPRITE_LISTS_FLIP or <SPRITE_LISTS != 0 {
+    !error "two lists of ", SPRITES, " sprites do not fit the page at SPRITE_LISTS"
 }
 
 ; ---- panel row, PANEL_SPRITES entries each -----------------------------------
@@ -129,7 +60,7 @@ SPRITE_FRAME
 ; the multiplexer.  None of it is a table: everything is an immediate in +panel_row.
 ; The X positions are a list: both the low byte that goes to $d000+2i and the 9th bit
 ; that goes to $d010 come out of it here, at assembly time.  Same split the multiplexer does for
-; SPRITE_X -- asl and take the msb from the carry -- except SPRITE_X moves every frame and the panel
+; a list's x -- asl and take the msb from the carry -- except that one moves every frame and the panel
 ; does not, so there is no reason to pay for the shift 8 times a frame.  Doing it here also means
 ; there is no second table to keep in sync, and an immediate is 2 cycles against 4 for a load.
 ;
@@ -190,84 +121,6 @@ PANEL_FRAME = * + 1
 }
 
 ;-------------------------------------------------------------------------------
-;   +scroll_sprites_y/+scroll_sprites_x: inlined at the top of each +scroll_axis in scroll.acme, their only caller
-;
-;   .direction is the camera's: 1 moves it towards larger map coordinates, so the sprites step the other way.
-;-------------------------------------------------------------------------------
-
-!macro scroll_sprites_y .direction {
-    ldx #SPRITES-1
-!if .direction = 1 {
-    ; the sbc never borrows -- a sprite is recycled at SPRITE_WRAP_TOP, long before it gets near 0 -- so one sec does
-    sec
--
-    lda SPRITE_Y, x
-    sbc #SCROLL_SPEED
-    sta SPRITE_Y, x
-    dex
-    bpl -
-
-    ; anything that ran off the top is at the front of the order
-.recycle
-    ldy SPRITE_ORDER
-    lax SPRITE_Y, y         ; lda has no zp,y form, lax does; x is reloaded below
-    cmp #SPRITE_WRAP_TOP
-    bcs .done
-    lda #SPRITE_WRAP_BOT
-    sta SPRITE_Y, y
-    ; it is the largest now, so it belongs at the back
-    ldx #0
--
-    lda SPRITE_ORDER + 1, x
-    sta SPRITE_ORDER, x
-    inx
-    cpx #SPRITES-1
-    bne -
-    sty SPRITE_ORDER + SPRITES-1
-    jmp .recycle
-} else {
-    ; mirror image: the adc never carries, a sprite is recycled at SPRITE_WRAP_BOT, long before it gets near 255
-    clc
--
-    lda SPRITE_Y, x
-    adc #SCROLL_SPEED
-    sta SPRITE_Y, x
-    dex
-    bpl -
-
-    ; anything that ran off the bottom is at the back of the order
-.recycle
-    ldy SPRITE_ORDER + SPRITES-1
-    lax SPRITE_Y, y
-    cmp #SPRITE_WRAP_BOT+1
-    bcc .done
-    lda #SPRITE_WRAP_TOP
-    sta SPRITE_Y, y
-    ; it is the smallest now, so it belongs at the front
-    ldx #SPRITES-1
--
-    lda SPRITE_ORDER - 1, x
-    sta SPRITE_ORDER, x
-    dex
-    bne -
-    sty SPRITE_ORDER
-    jmp .recycle
-}
-.done
-}
-
-; SPRITE_X is half resolution (the multiplexer does an asl before storing it), so
-; one unit is two pixels.  No wrap check: the byte wraps on its own and the
-; multiplexer already deals with sprites parked off either side.
-!macro scroll_sprites_x .direction {
-    ldx #SPRITES-1
--
-    !if .direction = 1 { dec SPRITE_X, x } else { inc SPRITE_X, x }
-    dex
-    bpl -
-}
-
-;-------------------------------------------------------------------------------
 ;   +multiplex_sprites: the multiplexer, the tail of the IRQ chain in raster.acme
 ;-------------------------------------------------------------------------------
 
@@ -280,8 +133,8 @@ PANEL_FRAME = * + 1
     lda #%10101010
     sta VIC_SPRITE_MULTICOLOR
 }
-    ; walk the display list last_irq scheduled, entry 0 up to SPRITES_SHOWN
-    ldx #0
+    ; walk the display list last_irq swapped in
+    ldx SPRITE_LIST
 
 ;   sprite with y = 28:
 ;   27--------------------|... dma disabled
@@ -296,7 +149,7 @@ rotate_sprite_slots
         !set r = 3-.i
         !zone {
 .check_done
-            cpx SPRITES_SHOWN
+            cpx SPRITE_LIST_END
             bne .next_sprite
 .last_irq
             !if r = 0 {
@@ -351,16 +204,9 @@ multiplex_done                  ; the only copy of the frame's last exit; the ot
             }
 
 .display_sprite
-            ; self-modified: SPRITE_QUEUE, or SPRITE_ORDER itself when the frame shows every sprite, see +schedule_sprites
-            !if r = 0 { SPRITE_LIST_0 = *+1 }
-            !if r = 1 { SPRITE_LIST_1 = *+1 }
-            !if r = 2 { SPRITE_LIST_2 = *+1 }
-            !if r = 3 { SPRITE_LIST_3 = *+1 }
-            ldy SPRITE_QUEUE, x
-            inx
-
             ; y-coord
-            lda SPRITE_Y, y
+            lda SPRITE_LIST_Y, x
+            inx                 ; so the rest of the entry is at -1 from here
 
             ; Are we too late?  Then skip this one and try the next.  Do NOT
             ; abandon the frame here: the list is sorted, so everything after
@@ -386,7 +232,7 @@ multiplex_done                  ; the only copy of the frame's last exit; the ot
             sta VIC_SPRITE_0_Y + r*4 + 2
 
             ; x-coord
-            lda SPRITE_X, y
+            lda SPRITE_LIST_X-1, x
             asl
             sta VIC_SPRITE_0_X + r*4
             sta VIC_SPRITE_0_X + r*4 + 2
@@ -404,15 +250,15 @@ multiplex_done                  ; the only copy of the frame's last exit; the ot
             sta VIC_SPRITE_X_MSB
 
             ; colors
-            lda SPRITE_COLOR_A, y
+            lda SPRITE_LIST_COLOR_A-1, x
             sta VIC_SPRITE_0_COLOR + r*2 + 1
-            lda SPRITE_COLOR_B, y
+            lda SPRITE_LIST_COLOR_B-1, x
             sta VIC_SPRITE_0_COLOR + r*2
 
             ; sprite frames
-            lda SPRITE_FRAME, y
+            lda SPRITE_LIST_FRAME-1, x
             sta SPRITE_PTR + r*2 + 1
-            ora #1              ; the frames are even, see SPRITE_FRAME
+            ora #1              ; the frames are even, see ACTOR_FRAME
             sta SPRITE_PTR + r*2
 
             !if r = 0 {
@@ -444,163 +290,5 @@ multiplex_done                  ; the only copy of the frame's last exit; the ot
 
     +panel_content_row
     +set 0, VIC_SPRITE_MULTICOLOR
-}
-}
-
-;-------------------------------------------------------------------------------
-; +sort_sprites: one insertion sort pass over SPRITE_ORDER by SPRITE_Y
-;
-; It leaves the sorted y values in SPRITE_Y_SORTED, which the scheduling below wants anyway and which makes the compare
-; here a plain zero page one.  The order hardly ever changes, so what is unrolled is the walk over a sorted list; an
-; element that is out of place goes through insert_sprite.
-;-------------------------------------------------------------------------------
-
-!macro sort_sprites {
-!if SPRITES != 0 {
-    ldx SPRITE_ORDER
-    lda SPRITE_Y, x
-    sta SPRITE_Y_SORTED
-    !for .i, 1, SPRITES-1 {
-        ldx SPRITE_ORDER + .i
-        lda SPRITE_Y, x
-        sta SPRITE_Y_SORTED + .i
-        cmp SPRITE_Y_SORTED + .i-1
-        bcs +
-        ldy #.i-1
-        jsr insert_sprite
-+
-    }
-}
-}
-
-; a = the y and x = the id of the sprite at position y+1, which belongs above the one at position y: move that one and
-; everything else below it down a place and put the sprite in the gap.
-; ldx/stx because they have a zp,y form, which lda/sta do not, and because that leaves the key in a.
-; When the sprite goes to the very front y ends as $ff, and zp,y wraps SPRITE_ORDER+1 back to SPRITE_ORDER.
-!macro insert_sprite_routine {
-!if SPRITES != 0 {
-insert_sprite !zone {
-    stx .id
--
-    ldx SPRITE_Y_SORTED, y
-    stx SPRITE_Y_SORTED + 1, y
-    ldx SPRITE_ORDER, y
-    stx SPRITE_ORDER + 1, y
-    dey
-    bmi +
-    cmp SPRITE_Y_SORTED, y
-    bcc -
-+
-    tax
-    stx SPRITE_Y_SORTED + 1, y
-.id = *+1
-    ldx #0
-    stx SPRITE_ORDER + 1, y
-    rts
-}
-}
-}
-
-;-------------------------------------------------------------------------------
-; sprite scheduling
-;
-; A hardware slot is busy for SPRITE_HEIGHT lines, so a slot can only be reused
-; once its previous sprite has finished.  The multiplexer hands sprite n of the
-; display list to slot n % SPRITE_SLOTS, which works as long as every sprite is
-; at least SPRITE_HEIGHT lines below the one SPRITE_SLOTS places earlier in y
-; order.  When sprites cluster that fails, and the old code just dropped
-; whichever ones it could not place -- sprites blinking out at random.
-;
-; Instead, pick the display list here, before the frame is drawn, and thin it
-; until it does fit:
-;
-;   4 zones  every sprite, every frame
-;   2 zones  every 2nd sprite in y order, the other half on the next frame
-;   1 zone   every 4th sprite in y order, cycling over four frames
-;
-; Thinning in *y order* rather than by sprite id is what makes this work: it
-; halves the density of a cluster instead of leaving its members to collide.
-; One zone is always feasible -- SPRITE_SLOTS sprites over SPRITE_SLOTS slots --
-; so the chain always terminates and every sprite stays visible, just at a lower
-; and, crucially, steady rate.
-;-------------------------------------------------------------------------------
-
-!macro schedule_sprites {
-!if SPRITES != 0 {
-!ifdef AUTOPILOT {
-    lda AUTOPILOT_FROZEN
-    bne +
-}
-    inc SPRITE_PHASE
-+
-
-    ; The checks run on SPRITE_Y_SORTED, which +sort_sprites filled.
-    ; A cmp that does not branch leaves the carry set for the next sbc, so one sec does per check.
-
-    ; 4 zones: slot n and slot n+SPRITE_SLOTS must not overlap, over the whole list
-    sec
-    !for .i, 0, SPRITES - SPRITE_SLOTS - 1 {
-        lda SPRITE_Y_SORTED + .i + SPRITE_SLOTS
-        sbc SPRITE_Y_SORTED + .i
-        cmp #SPRITE_HEIGHT+1   ; the multiplexer frees a slot SPRITE_HEIGHT+1 lines on
-        bcc .try_two_zones
-    }
-    ; The multiplexer also gives up the moment a slot it still needs holds a
-    ; sprite too low to be reused (see .next_sprite), so the last sprite that
-    ; still has a successor in its slot has to stay above that line.  Without
-    ; this the pair q[i]=SPRITES_MAX_Y-22, q[i+4]=SPRITES_MAX_Y passes the test
-    ; above and then gets abandoned mid-frame.
-    lda SPRITE_Y_SORTED + SPRITES - SPRITE_SLOTS - 1
-    cmp #SPRITES_MAX_Y-(SPRITE_HEIGHT+1)
-    bcs .try_two_zones
-
-    ; every sprite: the list is SPRITE_ORDER as it stands, so the multiplexer reads that and nothing is copied
-    ldx #SPRITES
-    lda #<SPRITE_ORDER
-    bne .show                       ; always, SPRITE_ORDER is not at 0
-
-.try_two_zones
-    ; every 2nd sprite, so the pair that shares a slot is 2*SPRITE_SLOTS apart
-    lda SPRITE_PHASE
-    and #1
-    tax                             ; phase
-    sec
-    !for .i, 0, SPRITES/2 - SPRITE_SLOTS - 1 {
-        lda SPRITE_Y_SORTED + 2*(.i + SPRITE_SLOTS), x
-        sbc SPRITE_Y_SORTED + 2*.i, x
-        cmp #SPRITE_HEIGHT+1
-        bcc .one_zone
-    }
-    ; same bound as above, for the SPRITES/2 entry list
-    lda SPRITE_Y_SORTED + 2*(SPRITES/2 - SPRITE_SLOTS - 1), x
-    cmp #SPRITES_MAX_Y-(SPRITE_HEIGHT+1)
-    bcs .one_zone
-    !for .i, 0, SPRITES/2-1 {
-        lda SPRITE_ORDER + 2*.i, x
-        sta SPRITE_QUEUE + .i
-    }
-    ldx #SPRITES/2
-    bne .queue                      ; always
-
-.one_zone
-    ; SPRITE_SLOTS sprites over SPRITE_SLOTS slots always fits
-    lda SPRITE_PHASE
-    and #SPRITES/SPRITE_SLOTS - 1
-    tax
-    !for .i, 0, SPRITE_SLOTS-1 {
-        lda SPRITE_ORDER + SPRITES/SPRITE_SLOTS*.i, x
-        sta SPRITE_QUEUE + .i
-    }
-    ldx #SPRITE_SLOTS
-
-.queue
-    lda #<SPRITE_QUEUE
-.show
-    ; x = how many to show, a = the list they are in, patched into the multiplexer's four list reads
-    stx SPRITES_SHOWN
-    sta SPRITE_LIST_0
-    sta SPRITE_LIST_1
-    sta SPRITE_LIST_2
-    sta SPRITE_LIST_3
 }
 }

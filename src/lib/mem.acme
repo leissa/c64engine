@@ -23,7 +23,9 @@ ROW_TILE_ROW = $0a
 ;
 ; The copy body is instantiated once per axis, so it works on its axis' *_TMP bytes in place: the pointers used with
 ; (zp),y keep their lo/hi pair adjacent.
-;                      $0b-$0c free
+; Which display list is which, as the index it starts at, see sprites.acme.
+SPRITE_LIST        = $0b ; the one on screen
+SPRITE_LIST_END    = $0c
 COL_MAP_POS_LO     = $0d
 COL_MAP_POS_HI     = $0e
 ROW_MAP_POS_LO     = $0f
@@ -33,8 +35,8 @@ COL_MAP_POS_HI_TMP = $12
 ROW_MAP_POS_LO_TMP = $13
 ROW_MAP_POS_HI_TMP = $14
 
-CURRENT_SPRITE        = $15 ; the world sprite the stick nudges, a debug aid; zp because JOYSTICK reads it 5 times a frame
-;                         $16 free
+SPRITE_LIST_BACK      = $15 ; the one the main loop writes
+SPRITE_LIST_BACK_END  = $16
 COL_SCREEN_POS_LO     = $17
 COL_SCREEN_POS_HI     = $18
 ROW_SCREEN_POS_LO     = $19
@@ -44,7 +46,8 @@ COL_SCREEN_POS_HI_TMP = $1c
 ROW_SCREEN_POS_LO_TMP = $1d
 ROW_SCREEN_POS_HI_TMP = $1e
 
-;                        $1f-$20 free
+SEEN                 = $1f ; how many entries SEEN_ACTOR and SEEN_Y have
+;                      $20 free
 COL_PIXEL_POS_LO     = $21
 COL_PIXEL_POS_HI     = $22
 ROW_PIXEL_POS_LO     = $23
@@ -69,8 +72,10 @@ SPRITE_COUNTER         = $31 ; display list position the multiplexer resumes its
 ; A zero page copy of config.acme's CTRL_Y_INVALID.
 ; The cycle exact code reads it instead of the immediate to spend one more cycle.
 CTRL_Y_INVALID_COPY    = $33
-;                        $34-$35 free
-SPRITES_SHOWN          = $36 ; how many entries of its display list the multiplexer walks this frame
+; Between the main loop and last_irq, see actors.acme.
+FRAME_READY            = $34 ; set by the main loop when the next frame is complete, cleared by last_irq taking it
+CAMERA_STEP            = $35 ; which way the picture has to scroll for it, DIR_* << 4
+FRAME_BIT              = $36 ; one bit going round, one step a frame, for ACTOR_SPEED
 SPRITE_PHASE           = $37 ; incremented once per frame; picks which subset a thinned display list shows
 AUTOPILOT_FROZEN       = $38 ; -DAUTOPILOT only: set once the scripted run has finished
 SPRITE_DROPPED         = $39 ; -DSPRITE_DROP_LIMIT only: the largest y the multiplexer was too late for
@@ -81,16 +86,16 @@ CAMERA_X               = $3b
 CAMERA_Y               = $3c
 ;                        $3d-$3f free
 
-; World sprite bookkeeping, all indexed by world sprite id 0..SPRITES-1 except
-; SPRITE_QUEUE/SPRITE_Y_SORTED, which are indexed by position in the sorted order.
-SPRITE_ORDER    = $40; - $4f, sprite ids sorted by SPRITE_Y, maintained across frames
-SPRITE_Y        = $50; - $5f, screen y per sprite id
-SPRITE_QUEUE    = $60; - $6f, the subset the multiplexer shows this frame, in y order
-SPRITE_Y_SORTED = $70; - $7f, SPRITE_Y in sorted order, filled by the sort for the zone checks
+; The actors, indexed by actor 0..ACTORS-1; the rest of their tables is at ACTOR_DATA.
+ACTORS          = 32
+ACTOR_ORDER     = $40; - $5f, actors sorted by ACTOR_Y, maintained across frames
+ACTOR_Y         = $60; - $7f, world y in units of 2 pixels
+ACTOR_X         = $80; - $9f, world x in double units, 4 pixels
+ACTOR_X_ODD     = $a0; - $bf, the odd unit in bit 7
 
-; SPRITE_X is stepped by the scroll and the stick with inc/dec zp,x; seeded from sprite_x_init.
-; The other per sprite tables stay in sprites.acme: the multiplexer reads them with abs,y, which has no zp form.
-SPRITE_X        = $80; - $8f
+; The visible ones, while the main loop makes a display list out of them.
+SEEN_ACTOR      = $c0; - $df
+SEEN_Y          = $e0; - $ff, their screen line
 
 ; zero page: $0000 - $00ff
 ; cpu stack: $0100 - $01ff
@@ -114,7 +119,7 @@ EAPI_RAM  = $0400; - $06ff
 EF_BUFFER = $0700; - $07ff
 ;----------------------------------1k
 
-SPRITE_DATA = $080d; - $0883
+;             $080d - $0884 free
 CODE_START  = $0885; - $1fff,  6k
 SONG_DATA   = $2000; - $2fff,  4k
 ;---------------------------------12k
@@ -123,7 +128,9 @@ SONG_DATA   = $2000; - $2fff,  4k
 ; engine.acme asserts map.bin is exactly that size, and follows it with the guard band: its first rows again.
 TILE_MAP    = $3000; - $33ff,  1k
 TILE_MAP_END = $3600;            the guard band ends below here: $3400 - $357f
-;             $3600 - $8fff, 22k  free
+ACTOR_DATA   = $3600; - $36ff, the actor tables that are not in zero page
+SPRITE_LISTS = $3700; - $37ff, the two display lists, see sprites.acme
+;             $3800 - $8fff, 22k  free
 ; The area's tileset: TILES tiles of TILE_CHARS chars, one plane per char (per char and pixel row for the pixels),
 ; so char c of tile t is at TILE_COLOR + c*TILES + t.
 ; Each base is a multiple of TILES, which puts every plane inside a single page.

@@ -285,20 +285,23 @@ SOFT_Y = *+1
 last_irq
     +save_regs restore_registers
     +debug_border 10
-    jsr JOYSTICK
+    +take_frame
+!ifdef HIDDEN_PROBE {
+    lda AUTOPILOT_FROZEN
+    beq +
+    jsr hidden_probe
++
+}
     +debug_border 11
     jsr COPY_TILES
     +debug_border 0
     jsr PLAY_SONG
 
 ;-------------------------------------------------------------------------------
-; the sprites for the next frame: panel row, sort, scheduling -- see sprites.acme
+; the panel row for the next frame; its display list is already in, see +take_frame
 ;-------------------------------------------------------------------------------
 
     +panel_row
-    +debug_border 2
-    +sort_sprites
-    +schedule_sprites
     +debug_border 1
 
 !ifdef DEVELOP {
@@ -356,5 +359,4 @@ restore_registers
 
 EMPTY_INTERRUPT = *-1
 
-+insert_sprite_routine
 }

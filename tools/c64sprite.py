@@ -19,16 +19,16 @@ Unlike a tileset it stores bit pairs, not colours: which pair a pixel is decides
 the author's choice.
 
 The export is `spr/<name>.raw`, 64 bytes a frame and two frames a slot: slot n is frame 2n, multicolour, and 2n+1, the
-overlay, which is the pairing SPRITE_FRAME and the multiplexer's `ora #1` expect.
+overlay, which is the pairing ACTOR_FRAME and the multiplexer's `ora #1` expect.
 It ends with the last used slot.
 A frame's 64th byte is not displayed; it carries the frame's colour and mode the way SpritePad writes them.
 
 The colours travel in a second file, `spr/<name>.acme`, which src/engine.acme sources: the shared two as
 SPRITE_MULTICOLOR_01 and _11, and for every used slot, by its name or else its number,
 
-  HERO_WALK_FRAME       the slot's entry for SPRITE_FRAME
-  HERO_WALK_COLOR_A     %10, for SPRITE_COLOR_A
-  HERO_WALK_COLOR_B     the overlay's colour, for SPRITE_COLOR_B
+  HERO_WALK_FRAME       the slot's entry for ACTOR_FRAME
+  HERO_WALK_COLOR_A     %10, for ACTOR_COLOR_A
+  HERO_WALK_COLOR_B     the overlay's colour, for ACTOR_COLOR_B
 
 with anything but letters and digits as an underscore, so two names of a set must not come out the same.
 Two sets in one build have to share SPRITE_MULTICOLOR_*, and acme rejects the second definition if they do not.

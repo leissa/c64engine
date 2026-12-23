@@ -1,10 +1,10 @@
 ; Test scaffolding: the scripted sticks that make a headless VICE run reproducible.
-; Nothing here is in a shipped build; joystick.acme picks one of these stick sources when -DSTICK_DIAGONALS or
+; Nothing here is in a shipped build; actors.acme picks one of these stick sources when -DSTICK_DIAGONALS or
 ; -DAUTOPILOT is given, and engine.acme places +autopilot_table at AUTOPILOT_TBL.
 ; Emits no bytes itself, so engine.acme can source it before anything that uses its macros.
 
-; -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n replaces the stick with a scripted one for n frames and then freezes this routine
-; completely: no scroll, no colour cycling.
+; -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n replaces the stick with a scripted one for n frames and then freezes the main loop:
+; no actor and no scroll moves any more, only the display lists still go out.
 ; The screen goes static, which is what makes a headless VICE run reproducible -- an exit screenshot taken while the
 ; engine is still animating depends on the exact cycle the emulator is stopped on and is not comparable between runs.
 ; See tools/regress.sh.
@@ -13,10 +13,7 @@
 !macro autopilot_freeze {
     lda #1
     sta AUTOPILOT_FROZEN
-!ifdef HIDDEN_PROBE {
-    jmp hidden_probe
-}
-    rts
+    jmp actors_frozen
 }
 
 ; -DSTICK_DIAGONALS=1 replaces the stick with the harshest workload for the copy loop: it cycles down+right,
@@ -49,8 +46,6 @@
     and #3
     tax
     lda stick_diagonals, x
-    ldx CURRENT_SPRITE
-    inc SPRITE_COLOR_A, x
 }
 
 !macro stick_diagonals_table {
@@ -67,9 +62,7 @@ AUTOPILOT_IDX = *+1
     +autopilot_freeze
 .autopilot_go
     inc AUTOPILOT_IDX
-    lda AUTOPILOT_TBL, x         ; a = stick state; the ldx/inc below leave it alone
-    ldx CURRENT_SPRITE
-    inc SPRITE_COLOR_A, x
+    lda AUTOPILOT_TBL, x         ; a = stick state
 }
 
 !ifdef AUTOPILOT {
@@ -101,8 +94,9 @@ AUTOPILOT_UL   = %11111010
     !for .i, 0, 31 { !by AUTOPILOT_R }
     ; 032-063 pure down
     !for .i, 0, 31 { !by AUTOPILOT_D }
-    ; 064-095 diagonal, both copies at once
-    !for .i, 0, 31 { !by AUTOPILOT_DR }
+    ; 064-095 diagonal, both copies at once, and back to the start: the camera follows the hero, and in a corner the
+    ; reversals below would move the hero but not the picture
+    !for .i, 0, 31 { !by AUTOPILOT_UL }
     ; 096-127 reverse every frame
     !for .i, 0, 15 { !by AUTOPILOT_D, AUTOPILOT_U }
     ; 128-159 reverse every 2 frames

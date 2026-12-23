@@ -1,0 +1,643 @@
+; The actors: what the game logic sees, and the main loop that runs it.
+;
+; An actor lives in the world.  Its position is that of its sprite's top left corner on the map, in units of 2 pixels
+; like the camera's, and does not change when the camera moves.
+; A sprite is what the multiplexer shows: a position on the screen, a frame and two colours, for one frame.
+; Data only goes one way: every frame the visible actors are written out as a new display list, and nothing reads a
+; sprite back.
+;
+; All of this runs outside the interrupts, in the time the raster chain leaves over while the picture is drawn:
+;
+;   main loop   reads the stick, moves the actors, decides the camera's step, writes the back display list, sets
+;               FRAME_READY
+;   last_irq    takes both at once with +take_frame: scrolls the picture and swaps the lists
+;
+; If the logic is late last_irq finds nothing, and the frame before stays: the game skips a step, the picture and its
+; timing do not care.
+;
+; Like sprites.acme this file emits nothing itself: engine.acme places +main_loop and +actor_data.
+;
+; Two rules for code that runs here:
+;   - no instruction of 7 cycles, i.e. no inc/dec/asl/lsr/rol/ror abs,x: LINE_0's stabilisation in raster.acme allows for
+;     6 cycles of jitter
+;   - $01 stays at ALL_RAM_WITH_IO, because the interrupts expect the I/O area
+
+; ---- positions ---------------------------------------------------------------
+; y is a byte, 0..255.  x is 0..383, a bit too many, so it is split: ACTOR_X counts double units, 4 pixels, and
+; ACTOR_X_ODD has the odd unit in bit 7.  Most questions are answered by ACTOR_X alone.
+ACTOR_W       = 24 / SCROLL_SPEED
+ACTOR_X_LIMIT = (AREA_COLS*TILE_COLS*8 - 24) / (2*SCROLL_SPEED)                 ; 186, the last ACTOR_X inside the area
+ACTOR_Y_LIMIT = (AREA_ROWS*TILE_ROWS*8 - SPRITE_HEIGHT) / SCROLL_SPEED          ; 245
+!if AREA_ROWS*TILE_ROWS*8 / SCROLL_SPEED > 256 or ACTOR_X_LIMIT > 255 {
+    !error "the area is too large for a byte of ACTOR_Y and ACTOR_X"
+}
+
+; From the world to the screen.  VISIBLE_LEFT and VISIBLE_TOP are the VIC coordinates of the picture's top left pixel,
+; which shows the map pixel 2*CAMERA + CAMERA_ODD; a sprite's first line is the one after its y.
+;   SPRITE_LIST_X = x - CAMERA_X + SCREEN_OFFSET_X          in units, the multiplexer doubles it
+;   SPRITE_LIST_Y = (y - CAMERA_Y + SCREEN_OFFSET_Y) * 2    in raster lines, which the multiplexer compares with
+VISIBLE_LEFT    = 31
+VISIBLE_TOP     = DISPLAY_BOT + 1 - VISIBLE_H
+SCREEN_OFFSET_X = (VISIBLE_LEFT - CAMERA_X_ODD) / SCROLL_SPEED                  ; 15
+SCREEN_OFFSET_Y = (VISIBLE_TOP - 1 - CAMERA_Y_ODD) / SCROLL_SPEED               ; 40
+!if (VISIBLE_LEFT - CAMERA_X_ODD) % SCROLL_SPEED != 0 or (VISIBLE_TOP - 1 - CAMERA_Y_ODD) % SCROLL_SPEED != 0 {
+    !error "world and screen positions are a pixel apart: CAMERA_*_INIT_PX changed parity"
+}
+
+; Which y - CAMERA_Y are on screen: from the first line the multiplexer can serve to the last above the border.
+SEEN_TOP  = (SPRITE_FIRST_Y + 1) / 2 - SCREEN_OFFSET_Y                          ; 4
+SEEN_ROWS = (DISPLAY_BOT - 1) / 2 - SCREEN_OFFSET_Y - SEEN_TOP + 1              ; 79
+; ... and which ACTOR_X - CAMERA_X/2, in double units and one generous on both sides.
+SEEN_LEFT = ACTOR_W / 2                                                         ; from 6 left of the picture
+SEEN_COLS = SEEN_LEFT + VISIBLE_W / (2*SCROLL_SPEED) + 2                        ; 84
+; Both tests are a subtraction modulo 256 and one compare, which must not mistake an actor far away for a visible one.
+!if 256 - CAMERA_Y_MAX < SEEN_TOP + SEEN_ROWS or ACTOR_Y_LIMIT > 255 + SEEN_TOP {
+    !error "an actor off the screen can wrap round into the visible rows"
+}
+!if 256 - CAMERA_X_MAX/2 < SEEN_COLS - SEEN_LEFT or ACTOR_X_LIMIT > 255 - SEEN_LEFT {
+    !error "an actor off the screen can wrap round into the visible columns"
+}
+
+; ---- the hero ----------------------------------------------------------------
+; Actor 0.  The camera keeps it at this distance from its own position, in units, as far as the area's edges let it.
+HERO_X = (VISIBLE_W/SCROLL_SPEED - ACTOR_W) / 2
+HERO_Y = 36
+; It starts where the camera does.
+HERO_X_INIT = CAMERA_X_INIT + HERO_X
+HERO_Y_INIT = CAMERA_Y_INIT + HERO_Y
+; The top SEEN_TOP rows of the area cannot show a sprite, so actors stay below them.
+ACTOR_Y_FIRST = SEEN_TOP
+
+; ---- tables ------------------------------------------------------------------
+; directions, as bits of ACTOR_DIR; the stick's order
+DIR_U = %0001
+DIR_D = %0010
+DIR_L = %0100
+DIR_R = %1000
+
+; An actor moves one unit in every frame whose bit is set in its ACTOR_SPEED: 2 pixels, 100 a second.
+SPEED_FULL    = %11111111
+SPEED_3_4     = %11101110
+SPEED_HALF    = %10101010
+SPEED_QUARTER = %10001000
+
+; Test actors, one per row: x and y in units, frame, colours, direction, speed.
+; The table is instantiated once per field, so that a row stays a row here and a column in memory.
+!macro actor_table .field {
+    +actor .field, HERO_X_INIT, HERO_Y_INIT, HERO_0_FRAME, HERO_0_COLOR_A, HERO_0_COLOR_B, 0, SPEED_FULL
+    ; around the start, one line after another like the display list wants them ...
+    +actor .field, 190,  30, HERO_1_FRAME,           HERO_1_COLOR_A, HERO_1_COLOR_B, DIR_R,         SPEED_HALF
+    +actor .field, 200,  38, SPRITE_FRAMES_BASE+$08, PURPLE,         DARK_GREY,      0,             SPEED_FULL
+    +actor .field, 215,  42, SPRITE_FRAMES_BASE+$0a, GREEN,          LIGHT_RED,      DIR_L,         SPEED_QUARTER
+    +actor .field, 230,  46, SPRITE_FRAMES_BASE+$0c, BLUE,           BROWN,          0,             SPEED_FULL
+    +actor .field, 275,  50, SPRITE_FRAMES_BASE+$0e, YELLOW,         ORANGE,         DIR_D,         SPEED_HALF
+    +actor .field, 290,  54, SPRITE_FRAMES_BASE+$10, ORANGE,         YELLOW,         DIR_U,         SPEED_QUARTER
+    +actor .field, 305,  58, SPRITE_FRAMES_BASE+$12, BROWN,          BLUE,           DIR_L,         SPEED_3_4
+    +actor .field, 185,  64, SPRITE_FRAMES_BASE+$14, LIGHT_RED,      GREEN,          DIR_R + DIR_D, SPEED_HALF
+    +actor .field, 200,  70, SPRITE_FRAMES_BASE+$1a, LIGHT_GREEN,    RED,            0,             SPEED_FULL
+    +actor .field, 215,  76, SPRITE_FRAMES_BASE+$1c, LIGHT_BLUE,     WHITE,          DIR_R,         SPEED_QUARTER
+    +actor .field, 260,  82, SPRITE_FRAMES_BASE+$1e, LIGHT_GREY,     BLACK,          0,             SPEED_FULL
+    +actor .field, 275,  88, HERO_1_FRAME,           BLACK,          LIGHT_GREY,     DIR_L + DIR_U, SPEED_HALF
+    +actor .field, 290,  94, HERO_1_FRAME,           WHITE,          LIGHT_BLUE,     DIR_U,         SPEED_3_4
+    +actor .field, 305, 100, HERO_1_FRAME,           RED,            LIGHT_GREEN,    DIR_D,         SPEED_FULL
+    ; ... and all over the area
+    +actor .field,  10,  10, HERO_1_FRAME,           CYAN,           GREY,           DIR_R + DIR_D, SPEED_FULL
+    +actor .field,  60,  40, SPRITE_FRAMES_BASE+$08, RED,            BLACK,          DIR_D,         SPEED_HALF
+    +actor .field, 100,  20, SPRITE_FRAMES_BASE+$0a, GREEN,          BLACK,          DIR_L,         SPEED_HALF
+    +actor .field,  30, 100, SPRITE_FRAMES_BASE+$0c, BLUE,           BLACK,          DIR_R,         SPEED_3_4
+    +actor .field, 120, 110, SPRITE_FRAMES_BASE+$0e, YELLOW,         BLACK,          DIR_U + DIR_L, SPEED_HALF
+    +actor .field, 160, 130, SPRITE_FRAMES_BASE+$10, ORANGE,         BLACK,          0,             SPEED_FULL
+    +actor .field, 350,  20, SPRITE_FRAMES_BASE+$12, BROWN,          BLACK,          DIR_D,         SPEED_FULL
+    +actor .field, 360, 110, SPRITE_FRAMES_BASE+$14, LIGHT_RED,      BLACK,          DIR_L,         SPEED_FULL
+    +actor .field, 330, 160, SPRITE_FRAMES_BASE+$1a, LIGHT_GREEN,    BLACK,          DIR_U,         SPEED_HALF
+    +actor .field, 240, 150, SPRITE_FRAMES_BASE+$1c, LIGHT_BLUE,     BLACK,          DIR_R + DIR_U, SPEED_QUARTER
+    +actor .field, 200, 180, SPRITE_FRAMES_BASE+$1e, LIGHT_GREY,     BLACK,          DIR_L,         SPEED_HALF
+    +actor .field,  40, 170, HERO_1_FRAME,           PURPLE,         BLACK,          DIR_R,         SPEED_FULL
+    +actor .field,  80, 200, HERO_1_FRAME,           WHITE,          BLACK,          DIR_U,         SPEED_3_4
+    +actor .field, 130, 230, HERO_1_FRAME,           YELLOW,         BLACK,          DIR_R + DIR_U, SPEED_HALF
+    +actor .field, 220, 240, HERO_1_FRAME,           CYAN,           BLACK,          DIR_L,         SPEED_3_4
+    +actor .field, 300, 210, HERO_1_FRAME,           GREEN,          BLACK,          0,             SPEED_FULL
+    +actor .field, 372, 245, HERO_1_FRAME,           RED,            BLACK,          DIR_L + DIR_U, SPEED_FULL
+}
+
+!macro actor .field, .x, .y, .frame, .color_a, .color_b, .dir, .speed {
+    !if .x > 2*ACTOR_X_LIMIT or .y < ACTOR_Y_FIRST or .y > ACTOR_Y_LIMIT {
+        !error "an actor starts outside the area, at ", .x, ",", .y
+    }
+    !if .field = 0 { !by .x >> 1 }
+    !if .field = 1 { !by (.x & 1) << 7 }
+    !if .field = 2 { !by .y }
+    !if .field = 3 { !by .frame }
+    !if .field = 4 { !by .color_a }
+    !if .field = 5 { !by .color_b }
+    !if .field = 6 { !by .dir }
+    !if .field = 7 { !by .speed }
+}
+
+; placed by engine.acme at ACTOR_DATA, page aligned, so no indexed read pays for a page crossing
+!macro actor_data {
+; the start positions; the live ones are in zero page
+actor_x_init     +actor_table 0
+actor_x_odd_init +actor_table 1
+actor_y_init     +actor_table 2
+; live as they stand
+ACTOR_FRAME      +actor_table 3
+ACTOR_COLOR_A    +actor_table 4
+ACTOR_COLOR_B    +actor_table 5
+ACTOR_DIR        +actor_table 6
+ACTOR_SPEED      +actor_table 7
+    !if * - actor_x_init != 8*ACTORS {
+        !error "actor_table has ", (* - actor_x_init)/8, " rows, ACTORS says ", ACTORS
+    }
+}
+; the hires half is the next frame up, which the multiplexer gets with ora #1: every ACTOR_FRAME has to be even
+!if SPRITE_FRAMES_BASE & 1 {
+    !error "SPRITE_FRAMES_BASE must be even, the multiplexer adds the hires frame with ora #1"
+}
+
+;-------------------------------------------------------------------------------
+;   start-up, from init.acme
+;-------------------------------------------------------------------------------
+
+!macro init_actors {
+    ldx #ACTORS-1
+-
+    lda actor_x_init, x
+    sta ACTOR_X, x
+    lda actor_x_odd_init, x
+    sta ACTOR_X_ODD, x
+    lda actor_y_init, x
+    sta ACTOR_Y, x
+    txa
+    sta ACTOR_ORDER, x      ; in no order yet: the first frame sorts it, however long that takes
+    dex
+    bpl -
+
+    lda #0
+    sta FRAME_READY
+    sta CAMERA_STEP
+    sta SPRITE_PHASE
+    sta SPRITE_LIST         ; an empty list, until the first frame is ready
+    sta SPRITE_LIST_END
+!ifdef AUTOPILOT {
+    sta AUTOPILOT_FROZEN
+}
+!ifdef SPRITE_DROP_LIMIT {
+    sta SPRITE_DROPPED
+}
+    +set SPRITE_LISTS_FLIP, SPRITE_LIST_BACK
+    +set 1, FRAME_BIT
+}
+
+;-------------------------------------------------------------------------------
+;   +take_frame: in last_irq, between two pictures
+;-------------------------------------------------------------------------------
+
+!macro take_frame {
+    lda FRAME_READY
+!ifndef LOGIC_WASTE {
+    beq .late
+} else {
+    ; -DLOGIC_WASTE=n: a late frame is what is being measured, see "Measuring the main loop" in CLAUDE.md.
+    ; Not before the first one that is on time, though: start-up may take longer.
+    bne .on_time
+.armed = *+1
+    lda #0
+    beq .late
+    jam
+.on_time
+    sta .armed
+}
+    asl CAMERA_STEP
+    bcc +
+    jsr SCROLL_R
++
+    asl CAMERA_STEP
+    bcc +
+    jsr SCROLL_L
++
+    asl CAMERA_STEP
+    bcc +
+    jsr SCROLL_D
++
+    asl CAMERA_STEP
+    bcc +
+    jsr SCROLL_U
++
+!if SPRITES != 0 {
+    lda SPRITE_LIST_BACK
+    sta SPRITE_LIST
+    eor #SPRITE_LISTS_FLIP
+    sta SPRITE_LIST_BACK
+    lda SPRITE_LIST_BACK_END
+    sta SPRITE_LIST_END
+}
+    lda #0
+    sta FRAME_READY
+.late
+}
+
+; CAMERA_STEP is the directions shifted up, so that +take_frame gets at them with asl
+!macro camera_step .dir {
+    lda CAMERA_STEP
+    ora #.dir << 4
+    sta CAMERA_STEP
+}
+
+;-------------------------------------------------------------------------------
+;   the main loop
+;-------------------------------------------------------------------------------
+
+!macro main_loop {
+MAIN_LOOP
+    lda FRAME_READY
+    bne MAIN_LOOP           ; last_irq has not taken the last one yet
+
+!ifdef LOGIC_WASTE {
+    ldy #LOGIC_WASTE        ; 64 cycles each
+-
+    !for .i, 1, 29 { nop }
+    dey
+    beq +
+    jmp -
++
+}
+
+; ---- the stick ---------------------------------------------------------------
+!ifdef STICK_DIAGONALS {
+    +stick_diagonals
+} else {
+!ifdef AUTOPILOT {
+    +stick_autopilot
+} else {
+    lda CIA1_DATA_PORT_A
+}
+}
+    eor #%00001111          ; active low
+    and #%00001111
+    sta ACTOR_DIR           ; actor 0 is the hero
+
+; ---- move --------------------------------------------------------------------
+    lda FRAME_BIT
+    asl
+    adc #0                  ; round and round
+    sta FRAME_BIT
+
+    ldx #ACTORS-1
+.actor
+    lda ACTOR_SPEED, x
+    and FRAME_BIT
+    beq .next_actor
+    lda ACTOR_DIR, x
+    beq .next_actor
+    sta .dir
+    lsr .dir
+    bcc .not_up
+    lda ACTOR_Y, x
+    cmp #ACTOR_Y_FIRST
+    beq .turn_y
+    dec ACTOR_Y, x
+.not_up
+    lsr .dir
+    bcc .not_down
+    lda ACTOR_Y, x
+    cmp #ACTOR_Y_LIMIT
+    beq .turn_y
+    inc ACTOR_Y, x
+.not_down
+.x_axis
+    lda ACTOR_DIR, x
+    and #DIR_L
+    beq .not_left
+    lda ACTOR_X, x
+    ora ACTOR_X_ODD, x
+    beq .turn_x
+    lda ACTOR_X_ODD, x
+    eor #$80
+    sta ACTOR_X_ODD, x
+    beq .next_actor         ; from odd to even, the same double unit
+    dec ACTOR_X, x
+    jmp .next_actor
+.not_left
+    lda ACTOR_DIR, x
+    and #DIR_R
+    beq .next_actor
+    lda ACTOR_X, x
+    cmp #ACTOR_X_LIMIT
+    beq .turn_x
+    lda ACTOR_X_ODD, x
+    eor #$80
+    sta ACTOR_X_ODD, x
+    bmi .next_actor
+    inc ACTOR_X, x
+.next_actor
+    dex
+    bpl .actor
+    jmp .moved
+
+; At the area's edge an actor turns round; the hero's direction is the stick's again on the next frame.
+.turn_y
+    lda ACTOR_DIR, x
+    eor #DIR_U + DIR_D
+    sta ACTOR_DIR, x
+    jmp .x_axis
+.turn_x
+    lda ACTOR_DIR, x
+    eor #DIR_L + DIR_R
+    sta ACTOR_DIR, x
+    jmp .next_actor
+
+.dir
+    !by 0
+.moved
+
+; ---- the camera follows the hero ---------------------------------------------
+; It moves by one step a frame at most, which is as fast as the hero is.
+    lda ACTOR_X_ODD
+    asl
+    lda ACTOR_X
+    rol                     ; carry and a: the hero's x in units
+    ldx #0
+    bcc +
+    inx
++
+    sec
+    sbc #HERO_X
+    bcs +
+    dex
+    bmi .x_min              ; left of 0
++
+    cpx #1
+    beq .x_max              ; past 255
+    cmp #CAMERA_X_MAX
+    bcc .x_target
+.x_max
+    lda #CAMERA_X_MAX
+    bne .x_target           ; always
+.x_min
+    lda #0
+.x_target
+    cmp CAMERA_X
+    beq .x_done
+    bcs .right
+    dec CAMERA_X
+    +camera_step DIR_L
+    jmp .x_done
+.right
+    inc CAMERA_X
+    +camera_step DIR_R
+.x_done
+
+    lda ACTOR_Y
+    sec
+    sbc #HERO_Y
+    bcs +
+    lda #0
++
+    cmp #CAMERA_Y_MAX
+    bcc +
+    lda #CAMERA_Y_MAX
++
+    cmp CAMERA_Y
+    beq .y_done
+    bcs .down
+    dec CAMERA_Y
+    +camera_step DIR_U
+    jmp .y_done
+.down
+    inc CAMERA_Y
+    +camera_step DIR_D
+.y_done
+
+    ; the sprites' flicker phase counts frames of the game, so it stands still when the game does
+    inc SPRITE_PHASE
+
+; the autopilot comes here when its script is over: everything has stopped, but the lists still go out
+actors_frozen
+!if SPRITES != 0 {
+    +sort_actors
+    +write_sprite_list
+}
+    lda #1
+    sta FRAME_READY
+    jmp MAIN_LOOP
+
+!ifdef STICK_DIAGONALS {
++stick_diagonals_table
+}
+}
+
+;-------------------------------------------------------------------------------
+;   +sort_actors: one insertion sort pass over ACTOR_ORDER by ACTOR_Y
+;
+;   By the position in the world, not on the screen: that order is the same wherever the camera is, so scrolling never
+;   disturbs it and neither does an actor coming into view.  Only actors passing each other do, a place at a time.
+;-------------------------------------------------------------------------------
+
+!macro sort_actors {
+    ldy #1
+.sort
+    ldx ACTOR_ORDER, y      ; ldx and stx have a zp,y form, lda and sta do not
+    lda ACTOR_Y, x
+    ldx ACTOR_ORDER-1, y
+    cmp ACTOR_Y, x
+    bcc .insert
+.sorted
+    iny
+    cpy #ACTORS
+    bne .sort
+    beq .done               ; always
+
+.insert
+    sta .key
+    sty .position
+    ldx ACTOR_ORDER, y
+    stx .id
+-
+    ldx ACTOR_ORDER-1, y
+    stx ACTOR_ORDER, y
+    dey
+    beq +
+    ldx ACTOR_ORDER-1, y
+.key = *+1
+    lda #0
+    cmp ACTOR_Y, x
+    bcc -
++
+.id = *+1
+    ldx #0
+    stx ACTOR_ORDER, y
+.position = *+1
+    ldy #0
+    bne .sorted             ; always
+.done
+}
+
+;-------------------------------------------------------------------------------
+;   +write_sprite_list: the visible actors as the back display list, sorted by y and thinned until it fits
+;
+;   A hardware slot is busy for SPRITE_HEIGHT lines, and the multiplexer hands sprite n of the list to slot n %
+;   SPRITE_SLOTS, which works as long as every sprite is at least SPRITE_HEIGHT+1 lines below the one SPRITE_SLOTS places
+;   earlier and the multiplexer has the time to set it up: four slots that come free at once are served one after the
+;   other.  When sprites cluster that fails, and a multiplexer that drops whatever it cannot place makes them blink at
+;   random.  So the list only takes every 1st, 2nd, 4th ... sprite, whichever is the first to fit, and the others take
+;   their turns on the frames after.
+;
+;   Thinning in *y order* rather than by actor is what makes this work: it halves the density of a cluster instead of
+;   leaving its members to collide.  SPRITE_SLOTS sprites always fit, so this terminates, and every sprite stays visible,
+;   just at a lower and, crucially, steady rate.
+;-------------------------------------------------------------------------------
+
+!macro write_sprite_list {
+    ; ---- who is visible: SEEN_ACTOR, and the screen line in SEEN_Y --------------
+    lda CAMERA_Y
+    clc
+    adc #SEEN_TOP
+    sta .first_row
+    lda CAMERA_X
+    lsr
+    sec
+    sbc #SEEN_LEFT          ; modulo 256, as the compares below are
+    sta .first_col
+    lda #0
+    sta SEEN
+    tay
+.actor
+    ldx ACTOR_ORDER, y
+    lda ACTOR_Y, x
+    sec
+.first_row = *+1
+    sbc #0
+    cmp #SEEN_ROWS
+    bcs .next_actor
+    sta .row
+    lda ACTOR_X, x
+    sec
+.first_col = *+1
+    sbc #0
+    cmp #SEEN_COLS
+    bcs .next_actor
+    sty .position
+    ldy SEEN
+    stx SEEN_ACTOR, y
+.row = *+1
+    lda #0
+    asl                     ; the row is far below 128, so this leaves the carry clear
+    adc #2*(SEEN_TOP + SCREEN_OFFSET_Y)
+    sta SEEN_Y, y
+    inc SEEN
+.position = *+1
+    ldy #0
+.next_actor
+    iny
+    cpy #ACTORS
+    bne .actor
+
+    ; ---- how many of them fit ----------------------------------------------------
+    ldx #1
+    lda SEEN
+    cmp #SPRITES+1          ; more than a list holds?
+    bcc .try
+    ldx #2
+.try
+    stx .stride
+    stx .stride_x
+    stx .stride_y
+    dex
+    txa
+    and SPRITE_PHASE
+    sta .phase
+    tax                     ; x and y: two sprites that share a slot, SPRITE_SLOTS places apart
+.stride = *+1
+    lda #0
+    !if SPRITE_SLOTS != 4 { !error "this multiplies by a SPRITE_SLOTS of 4" }
+    asl
+    asl
+    adc .phase
+    tay
+    lda #0
+    sta .ready
+.check
+    cpy SEEN
+    bcs .fits
+    lda SEEN_Y, x
+    ; the multiplexer gives up at a slot that comes free too late, so whoever has a successor must be above that line
+    cmp #SPRITES_MAX_Y-(SPRITE_HEIGHT+1)
+    bcs .thin
+    adc #SPRITE_HEIGHT+1    ; when the slot is free, see +multiplex_sprites
+.ready = *+1
+    cmp #0                  ; ... or the multiplexer done with the sprite before, whichever is later
+    bcs +
+    lda .ready
+    clc
+    bcc ++                  ; always
++
+    clc
+++
+    adc #SPRITE_SETUP_LINES
+    sta .ready
+    cmp SEEN_Y, y           ; has to be ready by the line the sprite starts on
+    bcc +
+    bne .thin
++
+    txa
+    clc
+.stride_x = *+1
+    adc #0
+    tax
+    tya
+    clc
+.stride_y = *+1
+    adc #0
+    tay
+    bne .check              ; always
+.thin
+    lda .stride
+    asl
+    tax
+    bne .try                ; always
+
+    ; ---- and out with those --------------------------------------------------------
+.fits
+    lda CAMERA_X
+    sec
+    sbc #SCREEN_OFFSET_X
+    sta .camera
+    lda .stride
+    sta .step
+    ldx SPRITE_LIST_BACK
+.phase = *+1
+    ldy #0
+.sprite
+    cpy SEEN
+    bcs .done
+    sty .entry
+    lda SEEN_Y, y
+    sta SPRITE_LIST_Y, x
+    lda SEEN_ACTOR, y
+    tay
+    lda ACTOR_X_ODD, y
+    asl
+    lda ACTOR_X, y
+    rol                     ; the 9th bit is dropped: what is visible is less than 256 units from the camera
+    sec
+.camera = *+1
+    sbc #0
+    sta SPRITE_LIST_X, x
+    lda ACTOR_FRAME, y
+    sta SPRITE_LIST_FRAME, x
+    lda ACTOR_COLOR_A, y
+    sta SPRITE_LIST_COLOR_A, x
+    lda ACTOR_COLOR_B, y
+    sta SPRITE_LIST_COLOR_B, x
+    inx
+.entry = *+1
+    lda #0
+    clc
+.step = *+1
+    adc #0
+    tay
+    bne .sprite             ; always
+.done
+    stx SPRITE_LIST_BACK_END
+}

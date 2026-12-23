@@ -60,33 +60,15 @@
     +set SPRITE_MULTICOLOR_11, VIC_SPRITE_MULTICOLOR_11
 
 ;-------------------------------------------------------------------------------
-;   setup test stuff
+;   setup the actors
 ;-------------------------------------------------------------------------------
 
-    !if SPRITES > 0 {
-        ; sprite_y_init is already in ascending order, so SPRITE_ORDER starts out sorted
-        ldx #SPRITES-1
-        stx CURRENT_SPRITE
--
-        lda sprite_y_init, x
-        sta SPRITE_Y, x
-        lda sprite_x_init, x
-        sta SPRITE_X, x
-        txa
-        sta SPRITE_ORDER, x
-        dex
-        bpl -
-        ; x is $ff here, which is what VIC_SPRITE_ENABLE wants below
-        lda #0
-        sta SPRITE_PHASE
-!ifdef AUTOPILOT {
-        sta AUTOPILOT_FROZEN
+    +init_actors
+!if SPRITES != 0 {
+    ldx #$ff
+} else {
+    ldx #0
 }
-        ; until the first last_irq has scheduled a frame, show nothing
-        sta SPRITES_SHOWN
-    } else {
-        ldx #0
-    }
     stx VIC_SPRITE_ENABLE
 
     ;---can be done at compile time?---
@@ -182,19 +164,7 @@
     ; enable IRQs
     cli
 
-    ; The spin loop below is 16 bytes, so aligning it keeps the +bcs inside one page and its 3
-    ; cycles at 3.  Before, that held only by luck of where the code above happened to end.
-!align 15, 0
--
-    ; some 7 cycle garbage instructions
-    lda ($f0), y
-    lda ($f0, x)
-    lda ($f0), y
-    lda ($f0, x)
-    lda ($f0), y
-    sec     ; 2
-    +bcs    ; 3
-    jmp -
+    jmp MAIN_LOOP
 }
 
 !macro init_screen {

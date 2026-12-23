@@ -15,17 +15,17 @@
 !source "src/config.acme"
 !source "src/test/autopilot.acme"
 
-*=SPRITE_DATA
 !source "src/sprites.acme"
+!source "src/actors.acme"
 
 +create_basic_starter CODE_START
 *=CODE_START
 !source "src/init.acme"
 
 !source "src/scroll.acme"
-!source "src/joystick.acme"
 !source "src/raster.acme"
 !source "src/tiles.acme"
++main_loop
 !ifdef HIDDEN_PROBE {
 !source "src/test/probe.acme"
 }
@@ -70,6 +70,9 @@ TILE_MAP_GUARD_ROWS = (SCROLL_ROWS-1)/TILE_ROWS + 1
     !error "map.bin plus its guard band runs to ", *, ", past TILE_MAP_END"
 }
 
+*=ACTOR_DATA
++actor_data
+
 ; The tileset: one plane of TILES bytes per char, and -- for the pixels -- per char and pixel row.
 *=TILE_COLOR
 !bin "colors.bin"
@@ -105,7 +108,7 @@ SPRITE_SET_FRAMES = (* - SPRITE_FRAMES) / 64
     !error "spr/hero.raw is ", * - SPRITE_FRAMES, " bytes, not a whole number of sprites of two 64 byte frames"
 }
 
-; Test patterns fill the frames the set leaves, up to TEST_FRAMES_END, because the SPRITE_FRAME table uses them.
+; Test patterns fill the frames the set leaves, up to TEST_FRAMES_END, because the test actors use them.
 TEST_FRAMES_END = 36
 !if SPRITE_SET_FRAMES < TEST_FRAMES_END {
 !for .i, SPRITE_SET_FRAMES/2 - 2, TEST_FRAMES_END/2 - 3 {

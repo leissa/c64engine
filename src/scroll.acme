@@ -63,31 +63,6 @@ DECREMENT_HARD_Y !zone {
     rts
 }
 
-; The camera is clamped to the current area, so a scroll is refused once the window
-; would show what lies outside it.  Only the scroll is skipped -- the CURRENT_SPRITE nudge
-; below still happens either way, it is a debug aid and not part of the camera.
-;
-; init_screen calls SCROLL_L directly rather than going through here, so the
-; startup fill is not clamped and does not have to be.
-;
-; The camera counts in steps of SCROLL_SPEED pixels, see CAMERA_X_MAX in config.acme, so it lands on both bounds exactly.
-!macro scroll_towards_max .scroll, .camera, .max {
-    lda .camera
-    cmp #.max
-    bcs +                   ; camera is at the bound
-    inc .camera             ; .scroll does not read the camera
-    jsr .scroll
-+
-}
-
-!macro scroll_towards_zero .scroll, .camera {
-    lda .camera
-    beq +                   ; camera is at the bound
-    dec .camera
-    jsr .scroll
-+
-}
-
 ;-------------------------------------------------------------------------------
 ;   SCROLL_U / SCROLL_D / SCROLL_L / SCROLL_R
 ;
@@ -121,10 +96,7 @@ DECREMENT_HARD_Y !zone {
 ;      moved to the other side.  SCROLL_LAST_VERTICAL/SCROLL_LAST_HORIZONTAL remember the last
 ;      direction per axis.
 ;
-;   Before any of that, every call moves the world sprites the other way, so they stay pinned to the map: see
-;   +scroll_sprites_* in sprites.acme.
-;   It moves the SPRITE_X/SPRITE_Y tables rather than the VIC registers, which the multiplexer rewrites from those
-;   tables every frame.
+;   Nothing here knows about sprites: actors.acme places them against the camera every frame.
 ;-------------------------------------------------------------------------------
 
 !macro scroll_axis .vertical, .direction {
@@ -167,18 +139,6 @@ DECREMENT_HARD_Y !zone {
     !set .own_pixel_hi    = ROW_PIXEL_POS_HI
     ; SOFT_X steps *against* the map cursor, exactly like HARD_X does
     !set .soft_direction      = -.direction
-}
-
-    ; ---- 0. drag the world-fixed sprites along with the camera -----------
-!if SPRITES != 0 {
-  !if .vertical {
-    ; SPRITE_Y is full resolution, so it tracks the camera pixel for pixel
-    +scroll_sprites_y .direction
-  } else {
-    ; SPRITE_X is half resolution, so one unit is exactly one SCROLL_SPEED step of the camera
-    !if SCROLL_SPEED != 2 { !error "SPRITE_X steps one unit per scroll, which is two pixels only at SCROLL_SPEED 2" }
-    +scroll_sprites_x .direction
-  }
 }
 
     ; ---- 1. soft scroll, and the hard scroll on wrap ---------------------

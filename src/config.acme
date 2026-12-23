@@ -143,9 +143,10 @@ CAMERA_Y_MAX  = (AREA_ROWS*TILE_ROWS*8 - VISIBLE_H - CAMERA_Y_ODD) / SCROLL_SPEE
 ; DMA-active across the whole band.
 ;
 ; SPRITES are the world sprites below that, two hardware sprites each (a hires
-; over a multicolour one) multiplexed over SPRITE_SLOTS pairs.  SPRITES = 0
+; over a multicolour one) multiplexed over SPRITE_SLOTS pairs.  How many actors
+; there are does not depend on it, see actors.acme.  SPRITES = 0
 ; compiles out both sets.
-SPRITES       = 16 ; world sprites; must be SPRITE_SLOTS * 4, see SPRITE_ZONES_MAX
+SPRITES       = 24 ; the most world sprites a frame can show; more than that take turns
 PANEL_SPRITES = 8  ; one per hardware sprite, so all of them
 SPRITE_SLOTS  = 4  ; hardware sprite pairs available to the multiplexer
 SPRITE_HEIGHT = 21 ; raster lines a sprite covers; a slot is busy this long
@@ -215,11 +216,6 @@ TILES            = 128
 !if TILE_PLANE_CROSSINGS != 0 {
     !error TILE_PLANE_CROSSINGS, " of the ", TILE_CHARS*10, " tileset planes cross a page boundary; TILES (", TILES, ") must be a power of two and TILE_COLOR/TILE_SCREEN/TILE_PIXELS multiples of it"
 }
-; The multiplexer degrades in powers of two: SPRITE_ZONES_MAX sprites per slot when
-; nothing clusters, then half of them on alternate frames, then a quarter on
-; every fourth frame.  See "sprite scheduling" in sprites.acme.
-SPRITE_ZONES_MAX = SPRITES / SPRITE_SLOTS
-
 ; The SCREEN_ROWS rows of screen matrix have to end exactly where the border comes
 ; on, or the bottom row is either cut off or scrolled in under the border.  That
 ; the two agree is a coincidence of FIRST_BADLINE and SCREEN_ROWS and not a
@@ -253,12 +249,6 @@ SPRITE_ZONES_MAX = SPRITES / SPRITE_SLOTS
     ; ... and the panel has to stay DMA-active all the way to the band's last line
     !if SPRITES_TOP_Y + SPRITE_HEIGHT < AGSP_END {
         !error "the panel row ends at ", SPRITES_TOP_Y + SPRITE_HEIGHT, ", above the band's last line ", AGSP_END
-    }
-    !if SPRITES % SPRITE_SLOTS != 0 {
-        !error "SPRITES (", SPRITES, ") must be a multiple of SPRITE_SLOTS (", SPRITE_SLOTS, ")"
-    }
-    !if SPRITE_ZONES_MAX != 4 {
-        !error "SPRITE_ZONES_MAX is ", SPRITE_ZONES_MAX, "; the 4/2/1 fallback chain assumes 4"
     }
     !if PANEL_SPRITES != 2 * SPRITE_SLOTS {
         !error "PANEL_SPRITES (", PANEL_SPRITES, ") must cover all ", 2*SPRITE_SLOTS, " hardware sprites"
