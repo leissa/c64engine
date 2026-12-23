@@ -20,7 +20,7 @@ Dependencies:
 - python3 and wget
 - [VICE](https://vice-emu.sourceforge.io/) for `make run` (`x64`) and the tests (`x64` and `x64sc`)
 
-The tools in `tools/` that edit and convert tile data also want numpy and Pillow, and `tools/editor.py` PySide6;
+The tools in `tools/` that edit and convert tile data also want numpy and Pillow, and `tools/editor.py` and `tools/spriteeditor.py` PySide6;
 the build itself does not.
 
 The following is fetched automatically by the `Makefile`:
@@ -72,6 +72,8 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
   **16 world sprites**, each built from two hardware sprites: a multicolor sprite with a single-color hires sprite
   overlaid on top, for more colors and better resolution.
   They are multiplexed over **4 hardware pairs** and pinned to the map, so they scroll with the world.
+  `tools/spriteeditor.py` draws both halves as one picture; its sets are in `assets/sprites/`, and Ctrl+E exports the
+  frames to `spr/`.
 
   When sprites cluster in Y and 4 pairs cannot cover them all, the display list is thinned in Y order — all 16 every
   frame, else every 2nd on alternate frames, else every 4th over four frames — instead of dropping whichever sprite

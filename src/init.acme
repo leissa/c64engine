@@ -56,8 +56,8 @@
     sta VIC_ADDRESS_SELECT
 
     +set %10101010, VIC_SPRITE_MULTICOLOR
-    +set BROWN, VIC_SPRITE_MULTICOLOR_01
-    +set GREY,  VIC_SPRITE_MULTICOLOR_11
+    +set SPRITE_MULTICOLOR_01, VIC_SPRITE_MULTICOLOR_01
+    +set SPRITE_MULTICOLOR_11, VIC_SPRITE_MULTICOLOR_11
 
 ;-------------------------------------------------------------------------------
 ;   setup test stuff

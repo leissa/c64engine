@@ -120,11 +120,13 @@ regress:
 # budget and difftest are the slow, thorough ones; run them after touching the copy, scroll or raster code.
 test: check-assets cartboot regress
 
-# The checked-in .bin files must be exactly what the editor exports from assets/, or an edit to one of the two has
-# not reached the other; c64area check validates every tileset and area on top.
+# The checked-in .bin and spr/*.raw files must be exactly what the editors export from assets/, or an edit to one of
+# the two has not reached the other; c64area check validates every tileset and area on top.
+# c64sprite check does both for the sprite sets and their spr/*.raw.
 check-assets:
 	@echo '===> CHECK assets'
 	$(Q)$(PYTHON) tools/c64area.py check
+	$(Q)$(PYTHON) tools/c64sprite.py check
 	$(Q)tmp=$$(mktemp -d) && $(PYTHON) tools/c64area.py export -o $$tmp $(AREA) > /dev/null && \
 	    for f in $(AREA_BINS); do cmp $$tmp/$$f $$f || { echo "$$f is not the export of $(AREA)"; rm -rf $$tmp; exit 1; }; done; \
 	    rm -rf $$tmp

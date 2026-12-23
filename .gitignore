@@ -17,10 +17,12 @@ difftest
 rips/
 ripper/
 
-# Only the editor's tilesets and areas and the .tiles sources in assets/ are inputs to anything; keep source art and
-# previews out of the tree.  mktiles renders its sheet next to the source by default, hence the *.png.
+# Only the editors' tilesets, areas and sprite sets and the .tiles sources in assets/ are inputs to anything;
+# keep source art and previews out of the tree.
+# mktiles renders its sheet next to the source by default, hence the *.png.
 /assets/*
 !/assets/tilesets/
 !/assets/areas/
+!/assets/sprites/
 !/assets/tiles/
 /assets/tiles/*.png

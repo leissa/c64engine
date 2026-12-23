@@ -94,9 +94,17 @@ TILE_MAP_GUARD_ROWS = (SCROLL_ROWS-1)/TILE_ROWS + 1
 }
 
 *=SPRITE_FRAMES
-!bin "spr/hero.raw", 64*4
+; The sprite set, exported from assets/sprites/: two frames a sprite, multicolour then hires overlay.
+!bin "spr/hero.raw"
+SPRITE_SET_FRAMES = (* - SPRITE_FRAMES) / 64
+!if (* - SPRITE_FRAMES) % (2*64) != 0 {
+    !error "spr/hero.raw is ", * - SPRITE_FRAMES, " bytes, not a whole number of sprites of two 64 byte frames"
+}
 
-!for .i, 0, 15 {
+; Test patterns fill the frames the set leaves, up to TEST_FRAMES_END, because the SPRITE_FRAME table uses them.
+TEST_FRAMES_END = 36
+!if SPRITE_SET_FRAMES < TEST_FRAMES_END {
+!for .i, SPRITE_SET_FRAMES/2 - 2, TEST_FRAMES_END/2 - 3 {
     +sprite_line %.............#.#.#.#.#.#
     +sprite_line %.............#.#.#.#.#.#
     +sprite_line %.............#.#.#.#.#.#
@@ -143,6 +151,10 @@ TILE_MAP_GUARD_ROWS = (SCROLL_ROWS-1)/TILE_ROWS + 1
     +sprite_line %#.#..................#.#
     +sprite_line %########################
     !by $00; padding
+}
+}
+!if * > $ffc0 {
+    !error "the sprite frames end at ", *-1, ", past the last frame a pointer can reach before the vectors"
 }
 
 !ifdef DEBUG {

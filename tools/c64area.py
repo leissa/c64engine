@@ -66,8 +66,7 @@ def engine_constants(root=ROOT):
     """RING_PHASE and AREA_BACKGROUND from src/config.acme, plus every disagreement with the sizes the tools assume."""
     text = open(os.path.join(root, "src", "config.acme")).read()
     phase = int(_constant(text, "RING_PHASE"), 0)
-    bg_name = _constant(text, "AREA_BACKGROUND")
-    bg = gfx.COLOR_NAMES.index(bg_name) if bg_name in gfx.COLOR_NAMES else None
+    bg = engine_color("AREA_BACKGROUND", root)
     mismatches = []
     for name, want in (("TILES", TILES), ("AREA_COLS", AREA_COLS), ("TILE_COLS", TILE_COLS),
                        ("TILE_ROWS", TILE_ROWS)):
@@ -77,14 +76,20 @@ def engine_constants(root=ROOT):
     return {"phase": phase, "background": bg, "mismatches": mismatches}
 
 
-def set_engine_background(color, root=ROOT):
-    """Rewrite AREA_BACKGROUND in src/config.acme, keeping the line's alignment and comment."""
+def engine_color(name, root=ROOT):
+    """The VIC colour src/config.acme gives the constant `name`, or None if it is not one of the sixteen names."""
+    value = _constant(open(os.path.join(root, "src", "config.acme")).read(), name)
+    return gfx.COLOR_NAMES.index(value) if value in gfx.COLOR_NAMES else None
+
+
+def set_engine_color(name, color, root=ROOT):
+    """Rewrite the colour constant `name` in src/config.acme, keeping the line's alignment and comment."""
     path = os.path.join(root, "src", "config.acme")
     text = open(path).read()
-    new, n = re.subn(r"^(AREA_BACKGROUND\s*=\s*)\S+", lambda m: m.group(1) + gfx.COLOR_NAMES[color], text, count=1,
+    new, n = re.subn(rf"^({name}\s*=\s*)\S+", lambda m: m.group(1) + gfx.COLOR_NAMES[color], text, count=1,
                      flags=re.M)
     if n != 1:
-        raise FormatError("src/config.acme has no AREA_BACKGROUND line")
+        raise FormatError(f"src/config.acme has no {name} line")
     with open(path, "w") as f:
         f.write(new)
 
@@ -260,13 +265,13 @@ def describe_violation(slot, char, used):
     return f"slot {slot} char {char} uses {len(used)} colours besides the background ({names})"
 
 
-def permutation_for_move(src, dst):
+def permutation_for_move(src, dst, slots=TILES):
     """The slot permutation that moves the slots `src` onto `dst` (equal-length lists) and refills what they vacate.
 
     The tiles displaced from `dst` go to the `src` slots the move left empty, in order, so overlapping rectangles
     work and the result is always a bijection.
     """
-    perm = list(range(TILES))
+    perm = list(range(slots))
     srcset, dstset = set(src), set(dst)
     for s, d in zip(src, dst):
         perm[s] = d

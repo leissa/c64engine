@@ -67,6 +67,8 @@ The area's four files — `map.bin` plus the `colors.bin`/`screen.bin`/`pixels.b
 there is nothing to run before a build.
 They are exported from `assets/areas/` and `assets/tilesets/` by `tools/editor.py`, by hand and not by `make`; see
 _Tilesets and areas_.
+The sprite frames in `spr/hero.raw` work the same way, from `assets/sprites/` and `tools/spriteeditor.py`; see
+_Sprite sets_.
 
 Everything about the layout follows the [EasyFlash Programmer's
 Guide](http://skoe.de/easyflash/files/devdocs/EasyFlash-ProgRef.pdf);
@@ -557,7 +559,31 @@ sprite pointers and what leaves room for two terrains to meet inside one cell.
 A tileset records its `%00`, the `.bin` files do not, so export checks it against `AREA_BACKGROUND` and the editor
 offers to rewrite that line; `forest` is drawn against `GREEN`.
 
-`assets/` is git-ignored except for `tilesets/`, `areas/` and `tiles/*.tiles`, the only things in it that are inputs.
+`assets/` is git-ignored except for `tilesets/`, `areas/`, `sprites/` and `tiles/*.tiles`, the only things in it that are inputs.
+
+### Sprite sets — `tools/spriteeditor.py`
+
+`tools/c64sprite.py` describes the format and has no GUI in it: a set is `assets/sprites/<name>.sprites`, JSON, up to 48
+world sprites, each a multicolour half and the hires overlay in front of it.
+It stores **bit pairs, not colours**, unlike a tileset: which pair a pixel is decides whose colour it follows, and there
+is no encoder that could choose.
+
+**`spr/<name>.raw` is export output**, written by the editor's Ctrl+E or `tools/c64sprite.py export <name>` and checked in
+like the area's `.bin` files; `make check-assets` compares them.
+Slot _n_ is frames `2n` (multicolour) and `2n+1` (overlay), i.e. `SPRITE_FRAMES_BASE + 2n` in `SPRITE_FRAME`, and the file
+ends with the last used slot.
+`engine.acme` loads all of `spr/hero.raw` — another set means changing that `!bin` — and fills the frames up to
+`TEST_FRAMES_END` with test patterns, because the `SPRITE_FRAME` table points at them.
+
+**The colours in a set do not reach the engine by themselves.**
+`%01` and `%11` are `SPRITE_MULTICOLOR_01`/`_11` in `config.acme`, which export checks and the editor offers to rewrite.
+`%10` and the overlay's colour belong to a world sprite, not to a frame: they are its `SPRITE_COLOR_A`/`_B` entries in
+`sprites.acme`, edited by hand.
+The export only notes them in each frame's undisplayed 64th byte, the way SpritePad does.
+
+`tools/editorkit.py` is what the two editors share: sheet, pixel editor, swatches, undo and the window's plumbing.
+It knows neither tiles nor sprites, so a change there has to be tried in both.
+`QT_QPA_PLATFORM=offscreen` plus `QTest` and `Window.grab()` drives either one without a display.
 
 ### The sprite pointers sit in the screen ring — `RING_PHASE`
 
@@ -708,7 +734,7 @@ make difftest DIFF_REF=HEAD               # rendering after long diagonal runs, 
 ```
 
 - **`check-assets`**: `tools/c64area.py check`, and the checked-in `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin` are
-  byte for byte what exporting the `demo` area gives — so an edit to one side that never reached the other fails.
+  byte for byte what exporting the `demo` area gives, and `tools/c64sprite.py check` does the same for `spr/*.raw` — so an edit to one side that never reached the other fails.
 - **`cartboot`**: `tools/cartboot.py` boots `engine.crt` under `x64` and checks the exit screenshot for the engine's
   black border and a picture in the middle. `x64`, because it is the emulator that shows boot-state bugs (see
   _Cartridge boot_).

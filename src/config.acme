@@ -1,6 +1,7 @@
 ; The engine's tunables, everything derived from them, and the assertions that tie them together.
 ; Emits no bytes: engine.acme sources it before any code, so every module sees these as constants.
-; tools/c64area.py and tools/ringcheck.py read RING_PHASE, AREA_BACKGROUND and the tile geometry out of this file.
+; tools/c64area.py and tools/ringcheck.py read RING_PHASE, AREA_BACKGROUND and the tile geometry out of this file,
+; tools/c64sprite.py SPRITE_MULTICOLOR_01 and _11.
 
 !ifdef DEBUG {
     CTRL_X         = %00011000 ; 40 cols
@@ -140,6 +141,10 @@ SPRITES       = 16 ; world sprites; must be SPRITE_SLOTS * 4, see SPRITE_ZONES_M
 PANEL_SPRITES = 8  ; one per hardware sprite, so all of them
 SPRITE_SLOTS  = 4  ; hardware sprite pairs available to the multiplexer
 SPRITE_HEIGHT = 21 ; raster lines a sprite covers; a slot is busy this long
+; The two multicolour sprite colours every sprite shares; its own one, %10, is SPRITE_COLOR_A.
+; The sprite sets in assets/sprites/ are drawn against these; export checks the two agree.
+SPRITE_MULTICOLOR_01 = BROWN
+SPRITE_MULTICOLOR_11 = GREY
 AGSP_END = 75 ; last line of the 25 line AGSP region; measured, see CLAUDE.md
 
 ; The panel row fills the visible part of the FLD/crunch band exactly, and there is only one y

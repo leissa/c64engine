@@ -28,25 +28,24 @@ Tileset:     drag selects a rectangle; Ctrl+drag moves it, renumbering every map
              Ctrl+C / Ctrl+V copy and paste the selection's pixels.  Right click for rename and clear.
 Tile editor: left paints the primary colour, right the secondary, Ctrl+click picks, Shift+click flood fills.
 """
-import copy
 import math
 import os
 import sys
 
 import numpy as np
-from PySide6.QtCore import Qt, QRectF, QPointF, Signal, QTimer
-from PySide6.QtGui import (QAction, QColor, QImage, QKeySequence, QPainter, QPen, QUndoCommand, QUndoStack)
-from PySide6.QtWidgets import (QApplication, QDockWidget, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-                               QMenu, QMessageBox, QFileDialog, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtCore import Qt, QRectF, QPointF, QTimer
+from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen
+from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox, QScrollArea, QVBoxLayout, QWidget
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import c64gfx as gfx
 import c64area as ca
+import editorkit as kit
+from editorkit import PAL, qimage
 from c64gfx import (AREA_COLS, AREA_ROWS, TILE_COLS, TILE_ROWS, TILES, MC_PER_CHAR, ROWS_PER_CHAR,
                     MC_PER_TILE, ROWS_PER_TILE)
-from c64area import SHEET_COLS, SHEET_ROWS, MAP_COLS, MAP_ROWS
+from c64area import SHEET_COLS, SHEET_ROWS
 
-PAL = gfx.PALETTE.astype(np.uint8)
 TILE_W, TILE_H = MC_PER_TILE * 2, ROWS_PER_TILE      # a tile in C64 pixels: 24 x 16
 CHAR_W, CHAR_H = MC_PER_CHAR * 2, ROWS_PER_CHAR      # a char: 8 x 8
 
@@ -59,35 +58,9 @@ QUADRANT_PEN = QColor(255, 255, 255, 170)            # the guides that cut the a
 OCTANT_PEN = QColor(255, 255, 255, 90)               # ... and eighths
 
 
-def qimage(rgb):
-    """A QImage that owns a copy of an (h, w, 3) or (h, w, 4) uint8 array."""
-    arr = np.ascontiguousarray(rgb, dtype=np.uint8)
-    h, w, d = arr.shape
-    fmt = QImage.Format_RGB888 if d == 3 else QImage.Format_RGBA8888
-    return QImage(arr.data, w, h, d * w, fmt).copy()
-
-
 def tiles_rgb(ts):
     """(TILES, 16, 24, 3): every tile at C64 resolution, multicolor pixels doubled."""
     return np.repeat(PAL[ts.px], 2, axis=2)
-
-
-class Snapshot(QUndoCommand):
-    """Undo by value: (object, attribute, before, after) per thing touched.  The data is small enough to copy whole."""
-
-    def __init__(self, text, changes, refresh):
-        super().__init__(text)
-        self.changes, self.refresh = changes, refresh
-
-    def redo(self):
-        for obj, attr, _, after in self.changes:
-            setattr(obj, attr, copy.deepcopy(after))
-        self.refresh()
-
-    def undo(self):
-        for obj, attr, before, _ in self.changes:
-            setattr(obj, attr, copy.deepcopy(before))
-        self.refresh()
 
 
 # -------------------------------------------------------------------------------------------------------------
@@ -121,249 +94,71 @@ class Project:
 # palette
 # -------------------------------------------------------------------------------------------------------------
 
-class PaletteBar(QWidget):
-    changed = Signal()
-    SW = 26
-
+class PaletteBar(kit.SwatchBar):
     def __init__(self, win):
-        super().__init__()
-        self.win = win
+        super().__init__(win)
         self.primary, self.secondary = 1, 0
-        self.setFixedHeight(self.SW * 2 + 4)
-        self.setMinimumWidth(self.SW * 8)
         self.setToolTip("left: primary colour, right: secondary.  The marked swatch is the tileset's %00.")
 
-    def swatch(self, i):
-        w = self.width() / 8
-        return QRectF((i % 8) * w + 1, (i // 8) * (self.SW + 2) + 1, w - 2, self.SW)
-
-    def paintEvent(self, _):
-        p = QPainter(self)
+    def note(self, i):
         ts = self.win.tileset
-        for i in range(16):
-            r = self.swatch(i)
-            p.fillRect(r, QColor(*PAL[i]))
-            light = gfx.LUMA[i] >= 5
-            ink = QColor(0, 0, 0) if light else QColor(255, 255, 255)
-            if ts is not None and i == ts.bg:
-                p.setPen(ink)
-                p.drawText(r.adjusted(3, 0, 0, 0), Qt.AlignLeft | Qt.AlignBottom, "%00")
-            for colour, label in ((self.primary, "P"), (self.secondary, "S")):
-                if i == colour:
-                    p.setPen(QPen(ink, 2))
-                    p.drawRect(r.adjusted(1, 1, -1, -1))
-                    p.drawText(r.adjusted(0, 0, -3, 0), Qt.AlignRight | Qt.AlignTop, label)
+        return "%00" if ts is not None and i == ts.bg else ""
 
-    def mousePressEvent(self, e):
-        for i in range(16):
-            if self.swatch(i).contains(e.position()):
-                if e.button() == Qt.RightButton:
-                    self.secondary = i
-                else:
-                    self.primary = i
-                self.win.status(f"{'secondary' if e.button() == Qt.RightButton else 'primary'}: "
-                                f"{gfx.COLOR_NAMES[i]}")
-                self.update()
-                self.changed.emit()
+    def marks(self, i):
+        return "P" * (i == self.primary) + "S" * (i == self.secondary)
 
-
-# -------------------------------------------------------------------------------------------------------------
-# tileset sheet
-# -------------------------------------------------------------------------------------------------------------
-
-class SheetView(QWidget):
-    selectionChanged = Signal()
-    Z = 2
-
-    def __init__(self, win):
-        super().__init__()
-        self.win = win
-        self.sel = (0, 0, 0, 0)          # r0, c0, r1, c1 inclusive, in sheet tiles
-        self.anchor = None
-        self.moving = None               # (grab row, grab col, current row, current col) while Ctrl-dragging
-        self.image = None
-        self.setFixedSize(SHEET_COLS * TILE_W * self.Z, SHEET_ROWS * TILE_H * self.Z)
-        self.setMouseTracking(True)
-        self.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.customContextMenuRequested.connect(self.context_menu)
-
-    # --- geometry ------------------------------------------------------------------------------------------
-
-    def cell_at(self, pos):
-        c = int(pos.x() // (TILE_W * self.Z))
-        r = int(pos.y() // (TILE_H * self.Z))
-        return min(max(r, 0), SHEET_ROWS - 1), min(max(c, 0), SHEET_COLS - 1)
-
-    def rect_of(self, r0, c0, r1, c1):
-        tw, th = TILE_W * self.Z, TILE_H * self.Z
-        return QRectF(c0 * tw, r0 * th, (c1 - c0 + 1) * tw, (r1 - r0 + 1) * th)
-
-    def slots(self, sel=None):
-        r0, c0, r1, c1 = sel or self.sel
-        return [[r * SHEET_COLS + c for c in range(c0, c1 + 1)] for r in range(r0, r1 + 1)]
-
-    def select(self, r0, c0, r1, c1):
-        self.sel = (min(r0, r1), min(c0, c1), max(r0, r1), max(c0, c1))
-        self.update()
-        self.selectionChanged.emit()
-
-    # --- drawing -------------------------------------------------------------------------------------------
-
-    def refresh(self):
-        ts = self.win.tileset
-        if ts is None:
-            self.image = None
+    def clicked(self, i, right):
+        if right:
+            self.secondary = i
         else:
-            t = tiles_rgb(ts).reshape(SHEET_ROWS, SHEET_COLS, TILE_H, TILE_W, 3)
-            self.image = qimage(t.transpose(0, 2, 1, 3, 4).reshape(SHEET_ROWS * TILE_H, SHEET_COLS * TILE_W, 3))
-        self.update()
+            self.primary = i
+        self.win.status(f"{'secondary' if right else 'primary'}: {gfx.COLOR_NAMES[i]}")
 
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.fillRect(self.rect(), QColor(30, 30, 30))
-        ts = self.win.tileset
-        if self.image is None or ts is None:
-            return
-        p.drawImage(QRectF(self.rect()), self.image)
-        used = [ts.used(s) for s in range(TILES)]
-        p.setPen(QPen(QColor(255, 255, 255, 28), 1))
-        for s in range(TILES):
-            r, c = divmod(s, SHEET_COLS)
-            box = self.rect_of(r, c, r, c)
-            if not used[s] and s not in ts.names:
-                p.fillRect(box, QColor(0, 0, 0, 90))
-            p.drawRect(box.adjusted(0, 0, -1, -1))
-        p.setPen(QPen(QColor(255, 255, 255), 2))
-        p.drawRect(self.rect_of(*self.sel).adjusted(1, 1, -1, -1))
-        if self.moving:
-            gr, gc, cr, cc = self.moving
-            r0, c0, r1, c1 = self.sel
-            dr, dc = self.clamp_shift(cr - gr, cc - gc)
-            p.setPen(QPen(QColor(255, 220, 60), 2, Qt.DashLine))
-            p.drawRect(self.rect_of(r0 + dr, c0 + dc, r1 + dr, c1 + dc).adjusted(1, 1, -1, -1))
-
-    def clamp_shift(self, dr, dc):
-        r0, c0, r1, c1 = self.sel
-        return (min(max(dr, -r0), SHEET_ROWS - 1 - r1), min(max(dc, -c0), SHEET_COLS - 1 - c1))
-
-    # --- mouse ---------------------------------------------------------------------------------------------
-
-    def mousePressEvent(self, e):
-        if e.button() != Qt.LeftButton:
-            return
-        r, c = self.cell_at(e.position())
-        r0, c0, r1, c1 = self.sel
-        if e.modifiers() & Qt.ControlModifier and r0 <= r <= r1 and c0 <= c <= c1:
-            self.moving = (r, c, r, c)
-        else:
-            self.anchor = (r, c)
-            self.select(r, c, r, c)
-
-    def mouseMoveEvent(self, e):
-        r, c = self.cell_at(e.position())
-        if self.moving:
-            self.moving = self.moving[:2] + (r, c)
-            self.update()
-        elif self.anchor and e.buttons() & Qt.LeftButton:
-            self.select(self.anchor[0], self.anchor[1], r, c)
-        ts = self.win.tileset
-        if ts is not None:
-            slot = r * SHEET_COLS + c
-            self.win.status(f"slot {slot}  {ts.names.get(slot, '')}", 0)
-
-    def mouseReleaseEvent(self, e):
-        if self.moving:
-            gr, gc, cr, cc = self.moving
-            self.moving = None
-            dr, dc = self.clamp_shift(cr - gr, cc - gc)
-            if dr or dc:
-                r0, c0, r1, c1 = self.sel
-                self.win.move_slots(self.slots(), self.slots((r0 + dr, c0 + dc, r1 + dr, c1 + dc)))
-                self.select(r0 + dr, c0 + dc, r1 + dr, c1 + dc)
-            self.update()
-        self.anchor = None
-
-    def context_menu(self, pos):
-        m = QMenu(self)
-        m.addAction("Rename tile…", self.win.rename_tile)
-        m.addAction("Clear selection to %00", self.win.clear_tiles)
-        m.addSeparator()
-        m.addAction("Copy", self.win.copy_tiles)
-        m.addAction("Paste", self.win.paste_tiles)
-        m.exec(self.mapToGlobal(pos))
+    def ink(self, right):
+        return self.secondary if right else self.primary
 
 
 # -------------------------------------------------------------------------------------------------------------
 # tile editor
 # -------------------------------------------------------------------------------------------------------------
 
-class TileEditor(QWidget):
+class TileEditor(kit.PixelEditor):
+    ATTRS = ("px",)
+
     def __init__(self, win):
-        super().__init__()
-        self.win = win
-        self.before = None
+        super().__init__(win, MC_PER_TILE, ROWS_PER_TILE, 2)
         self.flash = []                  # (slot, char) cells to outline after a refused edit
         self.flash_timer = QTimer(self)
         self.flash_timer.setSingleShot(True)
         self.flash_timer.setInterval(500)
         self.flash_timer.timeout.connect(self.clear_flash)
-        self.setMinimumSize(300, 220)
-        self.setMouseTracking(True)
+
+    def document(self):
+        return self.win.tileset
 
     def clear_flash(self):
         self.flash = []
         self.update()
 
-    # --- geometry: the selection is edited as one picture ---------------------------------------------------
-
-    def block(self):
-        r0, c0, r1, c1 = self.win.sheet.sel
-        return r0, c0, r1 - r0 + 1, c1 - c0 + 1
-
-    def scale(self):
-        _, _, h, w = self.block()
-        rows, cols = h * ROWS_PER_TILE, w * MC_PER_TILE
-        s = max(2, int(min(self.width() / (cols * 2), self.height() / rows)))
-        return s, (self.width() - cols * 2 * s) / 2, (self.height() - rows * s) / 2
-
-    def pixel_at(self, pos):
-        s, ox, oy = self.scale()
-        _, _, h, w = self.block()
-        x, y = int((pos.x() - ox) // (2 * s)), int((pos.y() - oy) // s)
-        if 0 <= x < w * MC_PER_TILE and 0 <= y < h * ROWS_PER_TILE:
-            return y, x
-        return None
-
-    def locate(self, y, x):
-        """Canvas pixel -> (slot, row within the tile, column within the tile)."""
-        r0, c0, _, _ = self.block()
-        slot = (r0 + y // ROWS_PER_TILE) * SHEET_COLS + c0 + x // MC_PER_TILE
-        return slot, y % ROWS_PER_TILE, x % MC_PER_TILE
-
     def canvas(self):
-        r0, c0, h, w = self.block()
-        ts = self.win.tileset
-        rows = [np.concatenate([ts.px[(r0 + r) * SHEET_COLS + c0 + c] for c in range(w)], axis=1) for r in range(h)]
-        return np.concatenate(rows, axis=0)
+        return self.join(self.win.tileset.px)
 
     # --- drawing -------------------------------------------------------------------------------------------
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor(30, 30, 30))
+        p.fillRect(self.rect(), kit.PANE)
         ts = self.win.tileset
         if ts is None:
             return
         s, ox, oy = self.scale()
-        _, _, h, w = self.block()
         cv = self.canvas()
         rows, cols = cv.shape
-        p.drawImage(QRectF(ox, oy, cols * 2 * s, rows * s), qimage(np.repeat(PAL[cv], 2, axis=1)))
+        self.draw_canvas(p, np.repeat(PAL[cv], 2, axis=1))
 
         if self.win.act_codes.isChecked():
             # The pixels the encoder puts in %01/%10 -- the ones a sprite pointer byte would recolour.
             codes = self.win.codes()
-            r0, c0, _, _ = self.block()
             p.setPen(Qt.NoPen)
             for y in range(rows):
                 for x in range(cols):
@@ -374,17 +169,10 @@ class TileEditor(QWidget):
                         d = max(2.0, s / 4)
                         p.drawEllipse(QPointF(ox + (x + 0.5) * 2 * s, oy + (y + 0.5) * s), d / 2, d / 2)
 
-        def lines(step_x, step_y, colour):
-            p.setPen(QPen(colour, 1))
-            for x in range(0, cols + 1, step_x):
-                p.drawLine(QPointF(ox + x * 2 * s, oy), QPointF(ox + x * 2 * s, oy + rows * s))
-            for y in range(0, rows + 1, step_y):
-                p.drawLine(QPointF(ox, oy + y * s), QPointF(ox + cols * 2 * s, oy + y * s))
-
         if s >= 8:
-            lines(1, 1, QColor(0, 0, 0, 30))
-        lines(MC_PER_CHAR, ROWS_PER_CHAR, QColor(255, 255, 255, 60))
-        lines(MC_PER_TILE, ROWS_PER_TILE, QColor(255, 255, 255, 150))
+            self.draw_grid(p, 1, 1, QColor(0, 0, 0, 30))
+        self.draw_grid(p, MC_PER_CHAR, ROWS_PER_CHAR, QColor(255, 255, 255, 60))
+        self.draw_grid(p, MC_PER_TILE, ROWS_PER_TILE, QColor(255, 255, 255, 150))
 
         if self.flash:
             r0, c0, _, _ = self.block()
@@ -421,36 +209,20 @@ class TileEditor(QWidget):
             self.win.tileset_changed()
         return True
 
-    def mousePressEvent(self, e):
-        hit = self.pixel_at(e.position())
-        if hit is None or self.win.tileset is None:
-            return
-        y, x = hit
-        ts = self.win.tileset
-        right = e.button() == Qt.RightButton
-        colour = self.win.palette.secondary if right else self.win.palette.primary
-        mods = e.modifiers()
-        if mods & Qt.ControlModifier:
-            picked = int(self.canvas()[y, x])
-            if right:
-                self.win.palette.secondary = picked
-            else:
-                self.win.palette.primary = picked
-            self.win.palette.update()
-            self.win.status(f"picked {gfx.COLOR_NAMES[picked]}")
-            return
-        self.before = ts.px.copy()
-        if mods & Qt.ShiftModifier:
-            self.flood(y, x, colour)
-            self.commit("flood fill")
-        else:
-            self.apply({self.locate(y, x): colour})
+    def paint(self, y, x, right):
+        self.apply({self.locate(y, x): self.win.palette.ink(right)})
 
-    def mouseMoveEvent(self, e):
-        hit = self.pixel_at(e.position())
-        if hit is None or self.win.tileset is None:
-            return
-        y, x = hit
+    def pick(self, y, x, right):
+        colour = int(self.canvas()[y, x])
+        self.win.palette.clicked(colour, right)
+        self.win.palette.update()
+        self.win.status(f"picked {gfx.COLOR_NAMES[colour]}")
+
+    def flood(self, y, x, right):
+        colour = self.win.palette.ink(right)
+        self.apply({self.locate(*at): colour for at in kit.region(self.canvas(), y, x)})
+
+    def hover(self, y, x):
         slot, ly, lx = self.locate(y, x)
         ts = self.win.tileset
         char = ca.char_of(ly, lx)
@@ -458,34 +230,6 @@ class TileEditor(QWidget):
         self.win.status(f"slot {slot} {ts.names.get(slot, '')}  char {char}  "
                         f"{gfx.COLOR_NAMES[int(ts.px[slot, ly, lx])]}  — cell uses {len(used)}/3: "
                         + (", ".join(gfx.COLOR_NAMES[c] for c in used) or "only %00"), 0)
-        if self.before is not None and e.buttons() & (Qt.LeftButton | Qt.RightButton):
-            right = bool(e.buttons() & Qt.RightButton)
-            self.apply({(slot, ly, lx): self.win.palette.secondary if right else self.win.palette.primary})
-
-    def mouseReleaseEvent(self, e):
-        self.commit("paint")
-
-    def commit(self, text):
-        ts = self.win.tileset
-        if self.before is not None and (self.before != ts.px).any():
-            self.win.push(text, [(ts, "px", self.before, ts.px.copy())])
-        self.before = None
-
-    def flood(self, y, x, colour):
-        cv = self.canvas()
-        target = cv[y, x]
-        if target == colour:
-            return
-        seen = np.zeros(cv.shape, dtype=bool)
-        stack, edits = [(y, x)], {}
-        while stack:
-            cy, cx = stack.pop()
-            if not (0 <= cy < cv.shape[0] and 0 <= cx < cv.shape[1]) or seen[cy, cx] or cv[cy, cx] != target:
-                continue
-            seen[cy, cx] = True
-            edits[self.locate(cy, cx)] = colour
-            stack += [(cy + 1, cx), (cy - 1, cx), (cy, cx + 1), (cy, cx - 1)]
-        self.apply(edits)
 
 
 # -------------------------------------------------------------------------------------------------------------
@@ -542,7 +286,7 @@ class MapView(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         if self.image is None:
-            p.fillRect(self.rect(), QColor(30, 30, 30))
+            p.fillRect(self.rect(), kit.PANE)
             return
         z = self.zoom
         p.drawImage(QRectF(self.rect()), self.image)
@@ -662,18 +406,15 @@ class MapScroll(QScrollArea):
 # main window
 # -------------------------------------------------------------------------------------------------------------
 
-class Window(QMainWindow):
+class Window(kit.EditorWindow):
     def __init__(self, project):
-        super().__init__()
-        self.project = project
+        super().__init__(project)
         self.area = None
         self.clipboard = None
         self._codes = None
-        self.undo = QUndoStack(self)
-        self.undo.cleanChanged.connect(self.update_title)
 
         self.make_actions()
-        self.sheet = SheetView(self)
+        self.sheet = kit.SheetView(self, SHEET_COLS, SHEET_ROWS, TILE_W, TILE_H)
         self.palette = PaletteBar(self)
         self.editor = TileEditor(self)
         self.map = MapView(self)
@@ -685,8 +426,8 @@ class Window(QMainWindow):
         self.act_fit.toggled.connect(self.scroll.set_fit)
         self.scroll.set_fit(self.act_fit.isChecked())
 
-        self.area_list = QListWidget()
-        self.area_list.currentItemChanged.connect(self.area_selected)
+        self.area_list = kit.DocumentList()
+        self.area_list.picked.connect(self.area_selected)
         self.dock("Areas", self.area_list, Qt.LeftDockWidgetArea)
         self.sheet_dock = self.dock("Tileset", self.sheet, Qt.RightDockWidgetArea)
         tile = QWidget()
@@ -705,39 +446,11 @@ class Window(QMainWindow):
         for m in project.mismatches:
             self.status("src/config.acme: " + m)
 
-    def dock(self, title, widget, where):
-        d = QDockWidget(title, self)
-        d.setObjectName(title)
-        d.setWidget(widget)
-        self.addDockWidget(where, d)
-        return d
-
     def make_actions(self):
-        mb = self.menuBar()
+        mb, act, toggle = self.menuBar(), self.act, self.toggle
+        self.file_menu("&Export area to engine")
 
-        def act(menu, text, slot, key=None, checkable=False, checked=False):
-            a = QAction(text, self)
-            if key:
-                a.setShortcut(QKeySequence(key))
-            if checkable:
-                a.setCheckable(True)
-                a.setChecked(checked)
-                a.toggled.connect(lambda _: self.refresh())
-            if slot:
-                a.triggered.connect(slot)
-            menu.addAction(a)
-            return a
-
-        f = mb.addMenu("&File")
-        act(f, "&Save all", self.save, QKeySequence.Save)
-        act(f, "&Export area to engine", self.export, "Ctrl+E")
-        f.addSeparator()
-        act(f, "&Quit", self.close, QKeySequence.Quit)
-
-        e = mb.addMenu("&Edit")
-        e.addAction(self.undo_stack_action(True))
-        e.addAction(self.undo_stack_action(False))
-        e.addSeparator()
+        e = self.edit_menu()
         act(e, "&Copy tiles", self.copy_tiles, QKeySequence.Copy)
         act(e, "&Paste tiles", self.paste_tiles, QKeySequence.Paste)
         act(e, "C&lear tiles to %00", self.clear_tiles, QKeySequence.Delete)
@@ -752,10 +465,10 @@ class Window(QMainWindow):
         act(t, "Change &background (%00)…", self.change_background)
 
         v = mb.addMenu("&View")
-        self.act_pointers = act(v, "Sprite-&pointer cells", None, "P", True, True)
-        self.act_grid = act(v, "Tile &grid", None, "G", True, False)
-        self.act_guides = act(v, "&Quadrant/octant guides", None, "Q", True, False)
-        self.act_codes = act(v, "Mark %01/%10 pixels in the tile &editor", None, "C", True, False)
+        self.act_pointers = toggle(v, "Sprite-&pointer cells", "P", True)
+        self.act_grid = toggle(v, "Tile &grid", "G", False)
+        self.act_guides = toggle(v, "&Quadrant/octant guides", "Q", False)
+        self.act_codes = toggle(v, "Mark %01/%10 pixels in the tile &editor", "C", False)
         v.addSeparator()
         self.act_fit = QAction("&Fit area to pane", self)
         self.act_fit.setShortcut(QKeySequence("F"))
@@ -765,40 +478,20 @@ class Window(QMainWindow):
         act(v, "Zoom &in", lambda: self.map.step_zoom(1), QKeySequence.ZoomIn)
         act(v, "Zoom &out", lambda: self.map.step_zoom(-1), QKeySequence.ZoomOut)
 
-    def undo_stack_action(self, undo):
-        a = self.undo.createUndoAction(self, "&Undo") if undo else self.undo.createRedoAction(self, "&Redo")
-        a.setShortcut(QKeySequence.Undo if undo else QKeySequence.Redo)
-        return a
-
     # --- state ---------------------------------------------------------------------------------------------
 
     @property
     def tileset(self):
         return self.project.tilesets[self.area.tileset] if self.area else None
 
-    def status(self, text, timeout=6000):
-        self.statusBar().showMessage(text, timeout)
-
-    def update_title(self, *_):
-        name = self.area.name if self.area else "no area"
-        self.setWindowTitle(f"c64engine editor — {name}{'' if self.undo.isClean() else ' *'}")
+    def document_name(self):
+        return self.area.name if self.area else "no area"
 
     def fill_area_list(self, select=None):
-        self.area_list.blockSignals(True)
-        self.area_list.clear()
-        for n, a in sorted(self.project.areas.items()):
-            item = QListWidgetItem(f"{n}  ({a.tileset})")
-            item.setData(Qt.UserRole, n)
-            self.area_list.addItem(item)
-        self.area_list.blockSignals(False)
-        names = sorted(self.project.areas)
-        if names:
-            self.area_list.setCurrentRow(names.index(select) if select in names else 0)
+        self.area_list.fill({n: f"{n}  ({a.tileset})" for n, a in self.project.areas.items()}, select)
 
-    def area_selected(self, item, _=None):
-        if item is None:
-            return
-        self.area = self.project.areas[item.data(Qt.UserRole)]
+    def area_selected(self, name):
+        self.area = self.project.areas[name]
         self.sheet_dock.setWindowTitle(f"Tileset — {self.area.tileset}")
         self.update_title()
         self.refresh()
@@ -812,22 +505,35 @@ class Window(QMainWindow):
         self._codes = None
         self.refresh()
 
-    def refresh(self):
+    def refresh(self, *_):
         self._codes = None
         self.sheet.refresh()
         self.map.refresh()
         self.editor.update()
         self.palette.update()
 
-    def push(self, text, changes):
-        self.undo.push(Snapshot(text, changes, self.refresh))
+    # --- what the sheet shows ------------------------------------------------------------------------------
+
+    def sheet_rgb(self):
+        return tiles_rgb(self.tileset) if self.tileset else None
+
+    def slot_shaded(self, slot):
+        return not self.tileset.used(slot) and slot not in self.tileset.names
+
+    def slot_name(self, slot):
+        return self.tileset.names.get(slot, "")
+
+    def sheet_menu(self, m):
+        m.addAction("Rename tile…", self.rename_tile)
+        m.addAction("Clear selection to %00", self.clear_tiles)
+        m.addSeparator()
+        m.addAction("Copy", self.copy_tiles)
+        m.addAction("Paste", self.paste_tiles)
 
     # --- tileset operations --------------------------------------------------------------------------------
 
     def move_slots(self, src, dst):
         ts = self.tileset
-        src = [s for row in src for s in row]
-        dst = [d for row in dst for d in row]
         perm = ca.permutation_for_move(src, dst)
         px = ts.px.copy()
         for s in range(TILES):
@@ -852,12 +558,9 @@ class Window(QMainWindow):
         if ts is None or self.clipboard is None:
             return
         bg, rows = self.clipboard
-        r0, c0, _, _ = self.sheet.sel
         px = ts.px.copy()
-        for i, row in enumerate(rows):
-            for j, tile in enumerate(row):
-                if r0 + i < SHEET_ROWS and c0 + j < SHEET_COLS:
-                    px[(r0 + i) * SHEET_COLS + c0 + j] = tile
+        for slot, tile in self.sheet.paste_pairs(rows):
+            px[slot] = tile
         bad = ts.violations(px)
         if bad:
             self.status("refused: " + ca.describe_violation(*bad[0])
@@ -871,26 +574,17 @@ class Window(QMainWindow):
             return
         px = ts.px.copy()
         names = dict(ts.names)
-        for row in self.sheet.slots():
-            for s in row:
-                px[s] = ts.bg
-                names.pop(s, None)
+        for s in self.sheet.selected():
+            px[s] = ts.bg
+            names.pop(s, None)
         self.push("clear tiles", [(ts, "px", ts.px.copy(), px), (ts, "names", dict(ts.names), names)])
 
     def rename_tile(self):
         ts = self.tileset
         if ts is None:
             return
-        r0, c0, _, _ = self.sheet.sel
-        slot = r0 * SHEET_COLS + c0
-        text, ok = QInputDialog.getText(self, "Rename tile", f"Name of slot {slot}:", QLineEdit.Normal,
-                                        ts.names.get(slot, ""))
-        if ok:
-            names = dict(ts.names)
-            if text.strip():
-                names[slot] = text.strip()
-            else:
-                names.pop(slot, None)
+        names = self.ask_slot_name("Rename tile", self.sheet.first(), ts.names)
+        if names is not None:
             self.push("rename tile", [(ts, "names", dict(ts.names), names)])
 
     def change_background(self):
@@ -910,19 +604,6 @@ class Window(QMainWindow):
         self.push("change background", [(ts, "bg", ts.bg, bg)])
 
     # --- project operations --------------------------------------------------------------------------------
-
-    def ask_name(self, title, existing):
-        name, ok = QInputDialog.getText(self, title, "Name:")
-        name = name.strip()
-        if not ok or not name:
-            return None
-        if not name.replace("_", "").replace("-", "").isalnum():
-            QMessageBox.warning(self, title, "Use letters, digits, '-' and '_' only.")
-            return None
-        if name in existing:
-            QMessageBox.warning(self, title, f"{name!r} already exists.")
-            return None
-        return name
 
     def new_area(self):
         if not self.project.tilesets:
@@ -976,11 +657,6 @@ class Window(QMainWindow):
             return
         self.add_tileset(ts)
 
-    def save(self):
-        self.project.save()
-        self.undo.setClean()
-        self.status("saved")
-
     def export(self):
         if self.area is None:
             return
@@ -994,7 +670,7 @@ class Window(QMainWindow):
             if r == QMessageBox.Cancel:
                 return
             if r == QMessageBox.Yes:
-                ca.set_engine_background(ts.bg)
+                ca.set_engine_color("AREA_BACKGROUND", ts.bg)
                 self.project.engine_bg = ts.bg
         try:
             warnings = ca.export(self.area, ts)
@@ -1004,29 +680,6 @@ class Window(QMainWindow):
         self.status(f"exported area {self.area.name} to map.bin, colors.bin, screen.bin, pixels.bin"
                     + ("; " + "; ".join(warnings) if warnings else ""))
 
-    def closeEvent(self, e):
-        if not self.undo.isClean():
-            r = QMessageBox.question(self, "Unsaved changes", "Save before quitting?",
-                                     QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
-            if r == QMessageBox.Cancel:
-                e.ignore()
-                return
-            if r == QMessageBox.Save:
-                self.save()
-        e.accept()
-
-
-def main():
-    app = QApplication(sys.argv)
-    try:
-        project = Project()
-    except ca.FormatError as e:
-        QMessageBox.critical(None, "c64engine editor", str(e))
-        return 1
-    win = Window(project)
-    win.show()
-    return app.exec()
-
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(kit.run(Window, Project))
