@@ -29,7 +29,10 @@ LIMIT=${LIMIT:-44}
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 4)}
 
 mkdir -p "$OUT"
-rm -f "$OUT"/result*
+rm -f "$OUT"/result* "$OUT"/n*.png
+# VICE 3.10 segfaults on start-up when it cannot open its default log file, which it puts here without creating the
+# directory -- a fresh machine, such as a CI runner, does not have it.
+mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/vice"
 
 for t in $(seq "$LO" "$HI"); do
     $ACME_BIN -DSYSTEM=64 -DDEVELOP=1 -DSTICK_DIAGONALS=1 -DOVERRUN_LIMIT="$t" \
@@ -41,12 +44,21 @@ export OUT X64SC CYCLES
 seq "$LO" "$HI" | xargs -P "$JOBS" -I{} sh -c '
     t={}
     $X64SC -default -warp -sounddev dummy -jamaction 5 -autostartprgmode 1 +drive8truedrive \
-           -limitcycles ${CYCLES}000000 -autostart "$OUT/b$t.prg" > "$OUT/run$t.log" 2>&1 || true
-    if grep -q "Main CPU: JAM" "$OUT/run$t.log"; then echo "$t jam"; else echo "$t ok"; fi > "$OUT/result$t"
+           -limitcycles ${CYCLES}000000 -exitscreenshot "$OUT/n$t.png" -autostart "$OUT/b$t.prg" \
+           > "$OUT/run$t.log" 2>&1 || true
+    # VICE exits 1 for a run to the cycle limit and for one that never started alike, so only the screenshot, which
+    # it writes on the way out of a run that got going, tells them apart; a jam writes one too
+    if grep -q "Main CPU: JAM" "$OUT/run$t.log"; then echo "$t jam"
+    elif [ -s "$OUT/n$t.png" ]; then echo "$t ok"
+    else echo "$t error"; fi > "$OUT/result$t"
 '
 
 cat "$OUT"/result* | sort -n > "$OUT/results.txt"
 tr '\n' ' ' < "$OUT/results.txt"; echo
+if grep -q error "$OUT/results.txt"; then
+    t=$(awk '$2 == "error" { print $1; exit }' "$OUT/results.txt")
+    echo "FAIL: VICE did not run to the end (threshold $t):"; tail -20 "$OUT/run$t.log"; exit 1
+fi
 
 line=$(awk '$2 == "ok" { print $1; exit }' "$OUT/results.txt")
 if [ -z "$line" ]; then

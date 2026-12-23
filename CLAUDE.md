@@ -671,6 +671,13 @@ the 0.97 "Zem" release this tree is written against (Ubuntu's is a 2021 snapshot
 (Ubuntu's 3.7.1 comes without ROMs). Two things about that build are verified, not assumed: r446 assembles
 `engine.obj` and `efboot.bin` byte-identical to the desktop `acme`, and **headless VICE writes byte-identical
 screenshots to the GTK one**, so reference images move freely between a desktop and CI.
+**VICE 3.10 segfaults on start-up when `~/.local/state/vice` does not exist** — it cannot open its default log file,
+falls back to stdout, and dereferences a colour-stripped copy of the banner that was never computed (`log.c`,
+`log_helper`). A desktop has the directory from earlier runs and a fresh CI runner does not, and it happens before any
+command-line switch is parsed, so every script that starts VICE creates it first. **VICE's exit code is no evidence
+either way** — a run to `-limitcycles` exits 1 just like a crash — so the scripts treat the exit screenshot as the
+proof that a run happened: a jam check alone passes every threshold of `make budget` when VICE never starts, which is
+how CI first reported 24 lines of headroom.
 `https://github.com/martinpiper/ACME` looks like a git mirror and is not one: it is a diverged fork with Python
 scripting.
 

@@ -25,6 +25,11 @@ def main():
     ap.add_argument("--shot", help="keep the screenshot here")
     args = ap.parse_args()
 
+    # VICE 3.10 segfaults on start-up when it cannot open its default log file, which it puts here without creating
+    # the directory -- a fresh machine, such as a CI runner, does not have it
+    state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    os.makedirs(os.path.join(state, "vice"), exist_ok=True)
+
     shot = args.shot or os.path.join(tempfile.mkdtemp(), "cartboot.png")
     # +easyflashcrtwrite: VICE would otherwise write the image back on exit, see Makefile, 'run'
     cmd = [args.x64, "-default", "-warp", "-jamaction", "5", "-sounddev", "dummy", "+easyflashcrtwrite",
@@ -33,7 +38,7 @@ def main():
     if "Main CPU: JAM" in log:
         sys.exit("FAIL: the CPU jammed")
     if not os.path.exists(shot):
-        sys.exit("FAIL: no screenshot written")
+        sys.exit("FAIL: no screenshot written, VICE said:\n" + "\n".join(log.splitlines()[-20:]))
 
     img = Image.open(shot).convert("RGB")
     w, h = img.size

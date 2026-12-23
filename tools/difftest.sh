@@ -25,6 +25,9 @@ FRAMES=${FRAMES:-"97 211 333 517 701 913 1129 1301 1531 1777 2003 2311 2593 2851
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 4)}
 
 rm -rf "$OUT"
+# VICE 3.10 segfaults on start-up when it cannot open its default log file, which it puts here without creating the
+# directory -- a fresh machine, such as a CI runner, does not have it.
+mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/vice"
 mkdir -p "$OUT/new" "$OUT/ref"
 OUT=$(cd "$OUT" && pwd)
 

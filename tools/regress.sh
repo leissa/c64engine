@@ -42,6 +42,10 @@ CYCLES=${CYCLES:-12000000}
 mkdir -p "$OUT"
 fail=0
 
+# VICE 3.10 segfaults on start-up when it cannot open its default log file, which it puts here without creating the
+# directory -- a fresh machine, such as a CI runner, does not have it.
+mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/vice"
+
 for n in $STOPS; do
     $ACME_BIN -DSYSTEM=64 -DDEVELOP=1 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES="$n" \
           -f cbm -o "$OUT/ap$n.prg" engine.acme > "$OUT/build$n.log" 2>&1 || {
