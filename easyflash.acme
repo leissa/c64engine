@@ -49,8 +49,14 @@ EF_TBL          = EF_WINDOW
 
     ; Scratch pointers.
     ; The copier finishes before the engine touches any zero page, so anything outside $00/$01 is free here.
-EF_SRC = $fb       ; - $fc
-EF_DST = $fd       ; - $fe
+EF_SRC      = $fb  ; - $fc
+EF_DST      = $fd  ; - $fe
+    ; The copier's own variables, in zero page rather than in its page: that saves a byte per access, and the -DEFDEBUG
+    ; markers need the room.
+EF_LENGTH   = $f6  ; - $f7, the current chunk's length
+EF_PAGES    = $f8  ; its whole pages left to copy
+EF_CUR_BANK = $f9  ; the bank EF_SRC points into
+EF_TBL_IDX  = $fa  ; offset of the next entry in EF_TBL_RAM
 
 ;-------------------------------------------------------------------------------
 ;   Boot progress markers, in the same spirit as the DEBUG border bands in raster.acme.
@@ -196,7 +202,7 @@ copier !zone {
     +ef_mark CYAN           ; 3: 16k mode selected
 
     lda #EF_PAYLOAD_BANK
-    sta .bank
+    sta EF_CUR_BANK
     sta EF_BANK
 
     ; Lift the chunk table out of the cartridge while bank 1 is still selected.
@@ -213,35 +219,35 @@ copier !zone {
     ; boundary -- which is what .next_page relies on.
     lda #0
     sta EF_SRC
-    sta .tbl_idx
+    sta EF_TBL_IDX
     lda #>(EF_WINDOW + $100)
     sta EF_SRC + 1
 
     ldy #0
 
 .next_chunk
-    ldx .tbl_idx
+    ldx EF_TBL_IDX
     lda EF_TBL_RAM + 0, x
     sta EF_DST
     lda EF_TBL_RAM + 1, x
     sta EF_DST + 1
     lda EF_TBL_RAM + 2, x
-    sta .length
+    sta EF_LENGTH
     lda EF_TBL_RAM + 3, x
-    sta .length + 1
-    ora .length
+    sta EF_LENGTH + 1
+    ora EF_LENGTH
     beq .done               ; a zero length terminates the table
 
     txa
     clc
     adc #4
-    sta .tbl_idx
+    sta EF_TBL_IDX
 
     +ef_mark PURPLE         ; 4: a chunk header was read
 
     ; whole pages first
-    lda .length + 1
-    sta .pages
+    lda EF_LENGTH + 1
+    sta EF_PAGES
     beq .part
 .page
     jsr .fetch
@@ -249,15 +255,15 @@ copier !zone {
     jsr .store
     inc EF_DST + 1
     jsr .next_page
-    dec .pages
+    dec EF_PAGES
     bne .page
 
     ; then the remainder, if any
 .part
-    ldx .length
+    ldx EF_LENGTH
     beq .next_chunk
     jsr .fetch
-    jsr .store              ; X = .length bytes
+    jsr .store              ; X = EF_LENGTH bytes
 
     ; skip the padding mkcart.py inserted to keep the next chunk page aligned
     jsr .next_page
@@ -311,17 +317,13 @@ copier !zone {
     bne +
     lda #>EF_WINDOW
     sta EF_SRC + 1
-    inc .bank
-    lda .bank
+    inc EF_CUR_BANK
+    lda EF_CUR_BANK
     sta EF_BANK
 +
     ldy #0
     rts
 
-.length        !by 0, 0
-.pages      !by 0
-.bank       !by 0
-.tbl_idx    !by 0
 }
 
 ;-------------------------------------------------------------------------------

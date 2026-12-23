@@ -148,9 +148,10 @@ DECREMENT_HARD_Y !zone {
 ;      moved to the other side.  SCROLL_LAST_VERTICAL/SCROLL_LAST_HORIZONTAL remember the last
 ;      direction per axis.
 ;
-;   TODO: the sprites do not scroll with the map.  Doing it here by poking
-;   VIC_SPRITE_*_X/Y is futile -- last_irq in raster.acme rewrites those registers
-;   from SPRITE_X/SPRITE_Y every frame -- so it has to move the SPRITE_X/SPRITE_Y tables.
+;   Before any of that, every call moves the world sprites the other way, so they stay pinned to the map: see
+;   SCROLL_SPRITES_* in sprites.acme.
+;   It moves the SPRITE_X/SPRITE_Y tables rather than the VIC registers, which the multiplexer rewrites from those
+;   tables every frame.
 ;-------------------------------------------------------------------------------
 
 !macro scroll_axis .vertical, .direction {
