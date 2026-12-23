@@ -1,6 +1,6 @@
 # Rasterfahndung
 
-[![CI](https://github.com/leissa/c64engine/actions/workflows/ci.yml/badge.svg)](https://github.com/leissa/c64engine/actions/workflows/ci.yml)
+[![CI](https://github.com/leissa/Rasterfahndung/actions/workflows/ci.yml/badge.svg)](https://github.com/leissa/Rasterfahndung/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE.txt)
 [![Platform: C64](https://img.shields.io/badge/platform-Commodore%2064-8b6f47.svg)](https://en.wikipedia.org/wiki/Commodore_64)
 [![CPU: 6510](https://img.shields.io/badge/cpu-6510-6c5eb5.svg)](https://en.wikipedia.org/wiki/MOS_Technology_6510)
