@@ -98,7 +98,11 @@ ACTOR_X_ODD     = $a0; - $bf, the odd unit in bit 7
 ; The visible ones, while the main loop makes a display list out of them.
 SEEN_ACTOR      = $c0; - $d7
 SETUP_DONE      = $d8; when the multiplexer is done with a sprite, while the list is checked
-;                 $d9 - $df free
+; Pointers of +clip_sprites, which runs when SETUP_DONE is no longer needed.
+CLIP_SRC_A      = $d8; - $d9, the multicolour frame's rows
+CLIP_SRC_B      = $da; - $db, the overlay's
+CLIP_DST_A      = $dc; - $dd
+CLIP_DST_B      = $de; - $df
 SEEN_Y          = $e0; - $f7, their screen line
 ;                 $f8 - $ff free; -DHIDDEN_PROBE uses it
 !if ACTORS > 24 { !error "SEEN_ACTOR and SEEN_Y have room for 24 actors" }
@@ -150,7 +154,15 @@ PLACED_MAX      = 128
 PLACED_DATA     = $3800; - $3aff
 PLACED_DATA_END = $3b00
 PLACED_STATE    = $3b00; - $3b7f, not linked: 0 = waiting, 1 = active, or gone for good
-;             $3b80 - $8fff, 21k  free
+; The sprites cut off at the top of the picture, see +clip_sprites; not linked, init_actors clears the last two.
+SEEN_LINES      = $3b80; - $3b97, how many lines are left of a clipped sprite, by position in SEEN_ACTOR
+CLIP_FRAME      = $3b98; - $3b9f, which frame a clip frame pair was made from
+CLIP_LINES      = $3ba0; - $3ba7, ... and how many of its lines
+CLIP_WANT       = $3ba8; - $3bab, lines left, by place in the list
+;             $3bac - $3bff free
+MAIN_CODE     = $3c00; - $4fff, the main loop, see actors.acme
+MAIN_CODE_END = $5000
+;             $5000 - $8fff, 16k  free
 ; The area's tileset: TILES tiles of TILE_CHARS chars, one plane per char (per char and pixel row for the pixels),
 ; so char c of tile t is at TILE_COLOR + c*TILES + t.
 ; Each base is a multiple of TILES, which puts every plane inside a single page.

@@ -107,7 +107,7 @@ Read it top to bottom and you have the image's layout.
 
 Code that lives in one file but runs from another's position is a macro, instantiated where it has always been emitted,
 because moving code shifts everything behind it, and with it page crossings the cycle counts depend on.
-So `init_screen` and `+main_loop` are placed by `engine.acme` after the modules, and the sprite code by `raster.acme`:
+So `init_screen` is placed by `engine.acme` after the modules, `+main_loop` in a segment of its own at `MAIN_CODE`, and the sprite code by `raster.acme`:
 `+multiplex_sprites` at the end of the IRQ chain, `+take_frame` and `+panel_row` in `last_irq`.
 `raster.acme` still decides _when_ each runs; `sprites.acme` only says what it does.
 The split into these files was checked byte for byte — every build switch assembles to the same object as before — so a
@@ -127,8 +127,8 @@ Highlights:
 - VIC uses bank 3 (`$c000-$ffff`): bitmap at `$c000`, screen at `$e000`, sprite frames at `$e400`.
   Sprite pointers live at `SPRITE_PTR = SCREEN+$0400-8`.
 - The area's tileset is `TILE_COLOR`/`TILE_SCREEN` (768 bytes each) and `TILE_PIXELS` (`$9600-$adff`, 6k), each base a multiple of `TILES` — see _Tile copying_ for why that alignment is worth raster lines.
-  `$ae00-$bfff` is free and so is `$3b80-$8fff` — `$3400-$357f` is the map's guard band, see _The camera_, and the actors'
-  tables and the display lists are at `$3600-$3b7f` — so RAM is not the constraint here; the code segment's ~1k against `SONG_DATA` is.
+  `$ae00-$bfff` is free and so is `$5000-$8fff` — `$3400-$357f` is the map's guard band, see _The camera_, and the actors'
+  tables and the display lists are at `$3600-$3bab`, the main loop at `MAIN_CODE` = `$3c00` — so RAM is not the constraint here; the code segment's ~1.1k against `SONG_DATA` is.
   The 4k of RAM under the I/O area is part of the bitmap, so `tiles.acme` toggles `RAM_ROM_SELECTION` to `ALL_RAM` around pixel writes.
 - `$0200-$07ff` belongs to the cartridge boot: `EF_COPIER` (the relocated copier), `EF_TBL_RAM` (the chunk table,
   lifted out of bank 1 because the copier switches banks as it walks), `EAPI_RAM` (reserved, see below) and `EF_BUFFER`
@@ -317,7 +317,8 @@ earlier and lines up with nothing.
 The panel used to sit at 60, where its bottom six rows hung over the first lines of the map. Moving it up costs no
 world-sprite travel: `SPRITE_FLOOR` = `SPRITES_TOP_Y + SPRITE_HEIGHT + 1` is where the panel gives the hardware back, and
 at 54 that is **76** — but the multiplexer cannot start before `SPRITE_MULTIPLEX_START` = 82 whatever the panel does, and
-that line cannot move (stage 5 of the IRQ chain). So lines 76-81 show map with no sprites on them either way.
+that line cannot move (stage 5 of the IRQ chain). Lines 76-81 are black: `$d011` stays in invalid mode until the release,
+so the map begins on line 82. `+first_sprites` uses them to set up the first four world sprites.
 Verified: moving the panel changes nothing below the band, pixel for pixel — the removed sprite steal on 76-81 does not
 reach the VSP or the soft-scroll release, which polls for a fixed line rather than counting cycles.
 
@@ -325,15 +326,24 @@ The assertion `SPRITE_FLOOR > AGSP_END` is the one that guards correctness rathe
 going DMA-active _inside_ the band would make the per-line steal vary and mistime the whole AGSP.
 
 The world sprites are below that, two hardware sprites each — a hires overlay over a multicolour one — multiplexed over
-`SPRITE_SLOTS` (4) pairs. `VIC_SPRITE_MULTICOLOR` is flipped between the two: `last_irq` clears it for the panel row, the
-multiplexer sets `%10101010` when it takes over (safe, because the panel row ends at `AGSP_END`, well above the
-soft-scroll release line).
+`SPRITE_SLOTS` (4) pairs. `VIC_SPRITE_MULTICOLOR` is flipped between the two: `last_irq` clears it for the panel row,
+`+first_sprites` sets `%10101010` once the panel row's last line, `AGSP_END`, is over.
 
 **The multiplexer shows a display list and knows nothing else.** There are two at `SPRITE_LISTS`, `SPRITE_LISTS_FLIP`
 apart: y, x, the two colours and the frame, up to `SPRITES` (24) entries sorted by y. The main loop writes one while the
 other is on screen, and `last_irq` swaps them, which is only a different start index.
-A list never starts above `SPRITE_FIRST_Y` = 88, so a sprite leaving at the top pops rather than slides: hiding that needs
-the mask below, and `SPRITE_MULTIPLEX_START` cannot move, see stage 5 of the IRQ chain.
+
+**The first four sprites of a list are set up in the black lines**, by `+first_sprites`, between the band and the soft-scroll
+release, so a list can start at `SPRITE_FIRST_Y` = 82, the release line. A line higher and their DMA would delay the release.
+It has to wait for line 76 before it touches anything but the y registers: started earlier, the panel's last line jumps to
+the new sprite's x. It has no time to look at the list's length, so the main loop fills a short list up with entries at
+`PANEL_Y`, a line that is over.
+
+**Sprites are clipped at the top by the main loop**, `+clip_sprites`: one that belongs above line 82 starts there with a frame
+of its own, its remaining lines moved up to the top. There are 4 pairs of such frames per list at `CLIP_FRAMES`, each
+remembering what it holds, so a picture that stands still costs nothing. A line takes about 75 cycles, and four sprites at
+once do not fit the frame: `CLIP_BUDGET` = 24 lines is what one frame may spend, a sprite that gets none is left out of it,
+and who comes first goes round. So one or two slide in smoothly, and more than that at once flicker.
 
 Which half of a pair is which follows from that `%10101010` and from sprite priority, and it is what the otherwise
 opaque `ACTOR_COLOR_A`/`ACTOR_COLOR_B` naming rests on. Pair _r_ owns hardware sprites `2r` and `2r+1`:
@@ -398,7 +408,7 @@ The phase only advances with the game, so a frozen autopilot freezes the flicker
 
 ### The band can hide sprites — `$d01b` over invalid mode
 
-Not used yet, but established and worth not re-deriving, because it is the mechanism for a genuinely smooth top edge.
+Not used: the top edge is smooth without it, see `+clip_sprites` above. But established and worth not re-deriving.
 
 A sprite cannot be started mid-image (`Cr(MCBASE)` reaches only non-row-multiple values and needs a cycle-15 write per
 line), so partial visibility needs either pre-shifted frame data or a mask. **The band is already a usable mask.**
@@ -493,7 +503,7 @@ axis, and `+copy_axis` points the `COPY_*` symbols at that axis' `COL_*_TMP`/`RO
 operand and patched address is fixed at assembly time. There used to be a third tier of pointers shared by both axes,
 copied in and out every copy frame; dropping it was worth two raster lines.
 
-Keep an eye on the code segment. It runs `$0885-$1c25` against `SONG_DATA` at `$2000` — about 985 bytes of headroom, after
+Keep an eye on the code segment. It runs `$0885-$1b77` against `SONG_DATA` at `$2000` in the dev build — about 1.1k of headroom since the main loop moved out, after
 inlining the char copy cost ~360 and the page patching ~200, and `-DDEVELOP -DDEBUG` takes another ~70 — and
 unrolling here eats that margin fast: expanding the loop per entry point instead of sharing it cost ~900 bytes. ACME
 only _warns_ when the next segment starts inside this one, so an overflow silently gets the tail of the code overwritten
@@ -910,6 +920,9 @@ x, which only a picture gives away: compare exit screenshots with a render of th
 rows of four sprites as close as the scheduler lets them. That is how `SPRITE_SETUP_LINES` = 2 was checked.
 `SPRITE_ENTRY_LINES` = 1 came from one frame in a few thousand, a sprite one line late, that no drop limit reports.
 
+`-DFIRST_SPRITES_LIMIT=n` does it for the line `+first_sprites` is done on, which has to be below 82, the line the wait
+after it polls for. With `-DSTICK_DIAGONALS` the lowest limit that passes is 81, so it is done on line 80 at the latest.
+
 ### Measuring the main loop
 
 `-DLOGIC_WASTE=n` burns n times about 65 cycles in every pass of the main loop and makes `last_irq` jam when a frame is
@@ -919,7 +932,8 @@ not ready in time, so the highest n that does not jam is the time left in the wo
 acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o ap.prg src/engine.acme
 ```
 
-With 20 slots (`ACTORS`) and the 89 placed test actors that is 36, about 2300 cycles. The slot count decides it: before there
+With 20 slots (`ACTORS`) and the 89 placed test actors that is 16, about 1000 cycles, with a `CLIP_BUDGET` of 24;
+28 leaves between 8 and 11. Before sprites were clipped it was 36. The slot count decides it as well: before there
 were routines to call, 24 slots left 11, 20 left 37, 16 between 45 and 50, and 12 more than 60.
 Before any of it the worst frame left the main loop about 6000 cycles, with the sort and the scheduling still in
 `last_irq`.

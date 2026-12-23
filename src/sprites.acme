@@ -7,28 +7,26 @@
 ; thinned to what fits.  The main loop writes the other one meanwhile, see actors.acme, and last_irq swaps them.
 ; The lists are SPRITE_LISTS_FLIP bytes apart, so which one is shown is just where the index starts.
 
-; The first y a list may hold.  The soft scroll is issued at SPRITE_MULTIPLEX_START and the multiplexer runs after it, and
-; it needs some lines to get the first sprites out, which is what SPRITE_FIRST_MARGIN is for.
-; A sprite cannot slide out from *behind* the panel row -- the hardware is busy with it until SPRITES_TOP_Y+SPRITE_HEIGHT --
-; so this edge always pops.
+; The soft scroll is released on this line, and with it the picture appears: the lines between the band's end (AGSP_END =
+; 75) and here are still in invalid mode, so they are black.
 ;
-; **The release must stay a whole text row past the band.**  It looks like slack
-; -- the band ends at AGSP_END = 75 and the panel frees the hardware at SPRITE_FLOOR
-; = 76, so releasing at 76 would win six lines of sprite travel -- and it does not
-; work: the release writes YSCROLL, and a write landing inside the row that is
-; still being fetched can assert the bad line condition a second time in that row,
-; so it gets re-fetched from a shifted VC and the map's first 0-7 lines come out
-; corrupt.  Tried, and it is visible as a ragged partial row under the panel.
+; **The release must stay a whole text row past the band.**  Releasing at 76 would win six lines of map -- and it does not
+; work: a write landing inside the row that is still being fetched can assert the bad line condition a second time in
+; that row, so it gets re-fetched from a shifted VC and the map's first 0-7 lines come out corrupt.  Tried, and it is
+; visible as a ragged partial row under the panel.
 ;
 ; It is also scroll-offset dependent -- whether a stray bad line lands in the row
 ; depends on SOFT_Y -- so a full-screen screenshot at one scroll position is not
 ; enough to clear a change here.  Crop the strip under the panel and compare it
 ; across several autopilot stops.
 SPRITE_MULTIPLEX_START = FIRST_BADLINE+SCREEN_ROWS+8+1
-!ifndef SPRITE_FIRST_MARGIN {       ; -D-overridable so it can be swept
-SPRITE_FIRST_MARGIN = 6
-}
-SPRITE_FIRST_Y = SPRITE_MULTIPLEX_START + SPRITE_FIRST_MARGIN
+
+; The first y a list may hold, i.e. a sprite's first line is the picture's second one.
+; +first_sprites has the first SPRITE_SLOTS sprites of the list set up before the release, in the black lines, which is
+; what lets them start this high.  A line higher and their DMA would begin before the release, whose write would then
+; come too late for its line.
+; What sticks out above this line is clipped off by the main loop, see +clip_sprites in actors.acme.
+SPRITE_FIRST_Y = SPRITE_MULTIPLEX_START
 
 !if SPRITES != 0 {
   !if SPRITE_FIRST_Y < SPRITES_TOP_Y + SPRITE_HEIGHT {
@@ -127,17 +125,65 @@ PANEL_FRAME = * + 1
 ;   +multiplex_sprites: the multiplexer, the tail of the IRQ chain in raster.acme
 ;-------------------------------------------------------------------------------
 
-!macro multiplex_sprites {
-    ; The panel row is finished by now (PANEL_Y + SPRITE_HEIGHT is above the soft
-    ; scroll release line), so hand the hardware over to the world sprites:
+; The first SPRITE_SLOTS sprites of the list, straight into the slots the panel row has just left: list entry i in the
+; pair the multiplexer below would give it.
+; There is no time to look at SPRITE_LIST_END: the main loop fills a list that is too short up with sprites at PANEL_Y, a
+; line that is over for this frame.
+; Runs between the band and the soft scroll release and must be done by then, see "Measuring sprite placement" in CLAUDE.md.
+!macro first_sprites {
+    ldx SPRITE_LIST
+    ; The panel row's last line is the band's last, and it may still be on its way.  The y registers do not matter to it
+    ; any more, so they need not wait.
+    !for .i, 0, SPRITE_SLOTS-1 {
+        lda SPRITE_LIST_Y+.i, x
+        sta VIC_SPRITE_0_Y + (SPRITE_SLOTS-1-.i)*4
+        sta VIC_SPRITE_0_Y + (SPRITE_SLOTS-1-.i)*4 + 2
+    }
+    ldy #0                  ; collects the x msbs
+    lda #AGSP_END
+-
+    cmp VIC_RASTER
+    bcs -
     ; odd hardware sprites go multicolour again so each pair renders as a
     ; multicolour under a hires overlay.
-!if SPRITES != 0 {
     lda #%10101010
     sta VIC_SPRITE_MULTICOLOR
+    !for .i, 0, SPRITE_SLOTS-1 {
+        !set entry = .i         ; the zone hides .i
+        !set r = SPRITE_SLOTS-1-.i
+        !zone {
+            lda SPRITE_LIST_X+entry, x
+            asl
+            sta VIC_SPRITE_0_X + r*4
+            sta VIC_SPRITE_0_X + r*4 + 2
+            bcc +
+            tya
+            ora # %00000011 << 2*r
+            tay
++
+            lda SPRITE_LIST_COLOR_A+entry, x
+            sta VIC_SPRITE_0_COLOR + r*2 + 1
+            lda SPRITE_LIST_COLOR_B+entry, x
+            sta VIC_SPRITE_0_COLOR + r*2
+            lda SPRITE_LIST_FRAME+entry, x
+            sta SPRITE_PTR + r*2 + 1
+            ora #1
+            sta SPRITE_PTR + r*2
+        }
+    }
+    sty VIC_SPRITE_X_MSB
 }
-    ; walk the display list last_irq swapped in
-    ldx SPRITE_LIST
+
+!macro multiplex_sprites {
+    ; +first_sprites has done the first SPRITE_SLOTS entries of the display list last_irq swapped in; walk the rest
+    lda SPRITE_LIST
+    clc
+    adc #SPRITE_SLOTS
+    tax
+    cpx SPRITE_LIST_END
+    bcc +
+    ldx SPRITE_LIST_END     ; there is no rest
++
 
 ;   sprite with y = 28:
 ;   27--------------------|... dma disabled

@@ -27,7 +27,6 @@
 !source "src/scroll.acme"
 !source "src/raster.acme"
 !source "src/tiles.acme"
-+main_loop
 !ifdef HIDDEN_PROBE {
 !source "src/test/probe.acme"
 }
@@ -74,6 +73,13 @@ TILE_MAP_GUARD_ROWS = (SCROLL_ROWS-1)/TILE_ROWS + 1
 
 *=PLACED_DATA
 +actor_data
+
+; The main loop and what it calls: nothing in it is cycle exact, so it need not share the segment of the code that is.
+*=MAIN_CODE
++main_loop
+!if * > MAIN_CODE_END {
+    !error "the main loop ends at ", *-1, ", past MAIN_CODE_END"
+}
 
 ; The tileset: one plane of TILES bytes per char, and -- for the pixels -- per char and pixel row.
 *=TILE_COLOR
@@ -162,6 +168,12 @@ TEST_FRAMES_END = 36
     !by $00; padding
 }
 }
+
+; What +clip_sprites draws into: a pair for each sprite the top edge can cut off at once, for each of the two lists.
+; It relies on them being empty to begin with.
+!align 255, 0, 0
+CLIP_FRAMES = *
+    !fill 2*SPRITE_SLOTS * 2*64, 0
 !if * > $ffc0 {
     !error "the sprite frames end at ", *-1, ", past the last frame a pointer can reach before the vectors"
 }
