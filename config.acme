@@ -156,7 +156,7 @@ AGSP_END = 75 ; last line of the 25 line AGSP region; measured, see CLAUDE.md
 ;
 ; This is also as low as the panel can go, but going low buys no world sprite travel: what gates
 ; the world sprites is SPRITE_MULTIPLEX_START, the soft scroll release, and that cannot move -- see
-; the note in scroll.acme.  What it does buy is the panel no longer hanging six lines into the map.
+; the note at SPRITE_MULTIPLEX_START in sprites.acme.  What it does buy is the panel no longer hanging six lines into the map.
 SPRITES_TOP_Y = AGSP_END - SPRITE_HEIGHT ; 54, the panel row, inside the FLD/crunch band
 PANEL_Y       = SPRITES_TOP_Y ; compile time, so all eight panel sprites cannot help but share it
 SPRITE_FLOOR  = SPRITES_TOP_Y + SPRITE_HEIGHT + 1 ; first line a world sprite can use
@@ -209,7 +209,7 @@ AREA_BACKGROUND  = GREEN
 }
 ; The multiplexer degrades in powers of two: SPRITE_ZONES_MAX sprites per slot when
 ; nothing clusters, then half of them on alternate frames, then a quarter on
-; every fourth frame.  See "sprite scheduling" in raster.acme.
+; every fourth frame.  See "sprite scheduling" in sprites.acme.
 SPRITE_ZONES_MAX = SPRITES / SPRITE_SLOTS
 
 ; The SCREEN_ROWS rows of screen matrix have to end exactly where the border comes

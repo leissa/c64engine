@@ -87,18 +87,22 @@ Read it top to bottom and you have the image's layout.
 | file                  | content                                                                                 |
 | --------------------- | --------------------------------------------------------------------------------------- |
 | `config.acme`         | tunables, everything derived from them, and the cross-module assertions; emits no bytes |
-| `sprites.acme`        | the world-sprite and panel tables, and `+panel_x_row`                                   |
+| `sprites.acme`        | all of the sprites: constants, tables, and the code as macros — see below               |
 | `init.acme`           | the start-up code at `CODE_START`, and `+init_screen`                                   |
-| `scroll.acme`         | `SCROLL_*`, the sprite scrolling, and the camera clamp `+scroll_towards_*`              |
+| `scroll.acme`         | `SCROLL_*`, and the camera clamp `+scroll_towards_*`                                    |
 | `joystick.acme`       | `JOYSTICK`: the stick read and the clamped scrolls it drives                            |
-| `raster.acme`         | the IRQ chain, the multiplexer and `last_irq`                                           |
+| `raster.acme`         | the IRQ chain and `last_irq`, which place the sprite code                               |
 | `tiles.acme`          | `COPY_TILES`                                                                            |
 | `test/autopilot.acme` | `-DAUTOPILOT`/`-DSTICK_DIAGONALS`: the scripted sticks, the freeze and `AUTOPILOT_TBL`  |
 | `test/probe.acme`     | `-DHIDDEN_PROBE`: paints the screen ring to show which cells are visible                |
 | `lib/*.acme`          | hardware definitions, the memory map, and `std.acme`'s macro vocabulary                 |
 
-`init_screen` is a macro, instantiated by `engine.acme` after the modules, only because that is where it has always been
-emitted: moving code shifts everything behind it, and with it page crossings the cycle counts depend on.
+Code that lives in one file but runs from another's position is a macro, instantiated where it has always been emitted,
+because moving code shifts everything behind it, and with it page crossings the cycle counts depend on.
+So `init_screen` is placed by `engine.acme` after the modules, and the sprite code by its users: `SCROLL_SPRITES_*` by
+`scroll.acme`, `+multiplex_sprites` at the end of the IRQ chain and `+panel_row`/`+sort_sprites`/`+schedule_sprites` in
+`last_irq`, all by `raster.acme`.
+`raster.acme` still decides _when_ each runs; `sprites.acme` only says what it does.
 The split into these files was checked byte for byte — every build switch assembles to the same object as before — so a
 reorganisation like it should be too: `cmp` the `.obj` before and after, and only a change in emitted order needs
 `make budget`.
@@ -173,7 +177,7 @@ from. The macro carries `.soft_direction` (`= .direction` vertically, `= -.direc
 anything reading or stepping `SOFT_*`/`HARD_X` keys off `.soft_direction`, everything else off `.direction`. Getting
 that wrong swaps the copy trigger between the two horizontal directions and is invisible in a screenshot.
 
-`SCROLL_SPRITES_U`/`_D`/`_L`/`_R` keep the sprites pinned to the map: `SPRITE_X`/`SPRITE_Y` are screen
+`SCROLL_SPRITES_U`/`_D`/`_L`/`_R` (in `sprites.acme`) keep the sprites pinned to the map: `SPRITE_X`/`SPRITE_Y` are screen
 coordinates, so a camera step has to move every sprite the other way. **All `SPRITES` world sprites scroll, with no
 exclusions** — the panel row is a disjoint set that `last_irq` writes straight into the hardware, so nothing here has to
 keep clear of it. What the world sprites must not do is come up past the line the multiplexer can first reach, and that
@@ -288,7 +292,7 @@ Four things about the clamp that are not obvious:
   moves the picture against the camera — the derived `HARD_*_INIT` keep it in place, and a phase change was checked this
   way — but anything that changes the AGSP band, the borders or `init_screen` needs a re-run.
 
-### Sprites
+### Sprites — `sprites.acme`
 
 Two disjoint sets share the eight hardware sprites, and the split is what keeps the crunch band's timing honest.
 
