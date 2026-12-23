@@ -40,7 +40,7 @@ echo "$VICE_SHA256  $WORK/vice.tar.gz" | sha256sum -c -
 tar -xzf "$WORK/vice.tar.gz" -C "$WORK"
 cd "$WORK/vice-$VICE_VERSION"
 ./configure --prefix="$PREFIX" --enable-headlessui --disable-html-docs --disable-pdf-docs \
-            --without-alsa --without-pulse --disable-realdevice > "$WORK/vice-configure.log" 2>&1 || {
+            --without-alsa --without-pulse --without-libcurl --disable-realdevice > "$WORK/vice-configure.log" 2>&1 || {
     tail -30 "$WORK/vice-configure.log"; exit 1; }
 # the whole tree: 'make x64sc' alone links before one of its libraries is built
 make -j"$JOBS" > "$WORK/vice-make.log" 2>&1 || { tail -30 "$WORK/vice-make.log"; exit 1; }
