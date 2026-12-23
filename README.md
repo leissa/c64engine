@@ -1,4 +1,4 @@
-# c64engine
+# Rasterfahndung
 
 [![CI](https://github.com/leissa/c64engine/actions/workflows/ci.yml/badge.svg)](https://github.com/leissa/c64engine/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE.txt)
@@ -20,7 +20,8 @@ Dependencies:
 - python3 and wget
 - [VICE](https://vice-emu.sourceforge.io/) for `make run` (`x64`) and the tests (`x64` and `x64sc`)
 
-The tools in `tools/` that edit and convert tile data also want numpy and Pillow, and `tools/editor.py` and `tools/spriteeditor.py` PySide6;
+The tools in `tools/` that edit and convert tile data also want numpy and Pillow.
+The two editors, `tools/tatort.py` for tilesets and areas and `tools/phantombild.py` for sprites, need PySide6 as well;
 the build itself does not.
 
 The following is fetched automatically by the `Makefile`:
@@ -35,7 +36,7 @@ make
 ```
 
 This produces `engine.crt`, ready to run in an emulator or to flash onto an EasyFlash 1/3 with the usual tools.
-It shows up in the EasyFlash 3 menu as `c64engine`; override with `make CART_NAME="..."`.
+It shows up in the EasyFlash 3 menu as `Rasterfahndung`; override with `make CART_NAME="..."`.
 
 ## Running
 
@@ -72,7 +73,7 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
   **16 world sprites**, each built from two hardware sprites: a multicolor sprite with a single-color hires sprite
   overlaid on top, for more colors and better resolution.
   They are multiplexed over **4 hardware pairs** and pinned to the map, so they scroll with the world.
-  `tools/spriteeditor.py` draws both halves as one picture; its sets are in `assets/sprites/`, and Ctrl+E exports the
+  `tools/phantombild.py` draws both halves as one picture; its sets are in `assets/sprites/`, and Ctrl+E exports the
   frames to `spr/`.
 
   When sprites cluster in Y and 4 pairs cannot cover them all, the display list is thinned in Y order — all 16 every
@@ -103,7 +104,7 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
 
   These four files *are* the area, checked in as built.
   They are exported from the `demo` area in `assets/areas/` and the `forest` tileset in `assets/tilesets/`, which
-  `tools/editor.py` edits; `tools/sheet2tiles.py` and `tools/mktiles.py` get a tile sheet or `.tiles` source into it.
+  `tools/tatort.py` edits; `tools/sheet2tiles.py` and `tools/mktiles.py` get a tile sheet or `.tiles` source into it.
   Edit the area rather than the `.bin` files, which the next export overwrites: export with the editor's Ctrl+E or
   `tools/c64area.py export demo`, and `tools/c64area.py check` validates every tileset and area.
   The tileset is per area rather than global, which is why its indices are dense: the `forest` tileset fills 112 of the

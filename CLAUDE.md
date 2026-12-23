@@ -65,9 +65,9 @@ Tile data is `!bin`'d into the image at the `TILE_*` addresses, so there is no s
 tile-data file means only picking an address in `lib/mem.acme` and a `!bin` in `engine.acme`.
 The area's four files — `map.bin` plus the `colors.bin`/`screen.bin`/`pixels.bin` tileset — are checked in as built, so
 there is nothing to run before a build.
-They are exported from `assets/areas/` and `assets/tilesets/` by `tools/editor.py`, by hand and not by `make`; see
+They are exported from `assets/areas/` and `assets/tilesets/` by `tools/tatort.py`, by hand and not by `make`; see
 _Tilesets and areas_.
-The sprite frames in `spr/hero.raw` work the same way, from `assets/sprites/` and `tools/spriteeditor.py`; see
+The sprite frames in `spr/hero.raw` work the same way, from `assets/sprites/` and `tools/phantombild.py`; see
 _Sprite sets_.
 
 Everything about the layout follows the [EasyFlash Programmer's
@@ -514,7 +514,7 @@ keeps its page offsets — which is also why code before `IRQ` can change withou
 than duplicating the copy logic. It only exercises the _row_ path, which makes it a good first check after touching
 `tiles.acme`: if the row copy is broken the screen comes up empty.
 
-### Tilesets and areas — `tools/editor.py` and `assets/`
+### Tilesets and areas — `tools/tatort.py` and `assets/`
 
 **No art from existing games**, however it is converted: the repo is public.
 Tilesets are either authored as `.tiles` text or generated with AI image tools and converted.
@@ -528,8 +528,9 @@ decided at export, the way `mktiles` decides it, most-used in `%11`.
 **A slot is its sheet position** (8 across) and only moves when the editor moves it, renumbering every area that uses
 the tileset — so map bytes stay valid across tileset edits, which `mktiles`' packing could not promise.
 
-`tools/editor.py` (PySide6) edits both and refuses what the hardware cannot show — a fourth colour in a char cell — and
-outlines the sprite-pointer cells of `RING_PHASE`, in magenta where the tile placed there will blink.
+`tools/tatort.py`, the tile and area editor (PySide6), edits both.
+It refuses what the hardware cannot show — a fourth colour in a char cell — and outlines the
+sprite-pointer cells of `RING_PHASE`, in magenta where the tile placed there will blink.
 **The root `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin` are export output**, written by the editor's Ctrl+E or
 `tools/c64area.py export <area>`, and still checked in so the build needs no Python.
 Edit the area, not them: an edit to the `.bin` files is lost on the next export.
@@ -561,8 +562,9 @@ offers to rewrite that line; `forest` is drawn against `GREEN`.
 
 `assets/` is git-ignored except for `tilesets/`, `areas/`, `sprites/` and `tiles/*.tiles`, the only things in it that are inputs.
 
-### Sprite sets — `tools/spriteeditor.py`
+### Sprite sets — `tools/phantombild.py`
 
+`tools/phantombild.py` is the sprite editor.
 `tools/c64sprite.py` describes the format and has no GUI in it: a set is `assets/sprites/<name>.sprites`, JSON, up to 48
 world sprites, each a multicolour half and the hires overlay in front of it.
 It stores **bit pairs, not colours**, unlike a tileset: which pair a pixel is decides whose colour it follows, and there
@@ -964,7 +966,7 @@ are cheap to run and disagreeing pairs localise the fault immediately:
 ```bash
 acme -DSYSTEM=64 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n -f cbm -o ap.prg src/engine.acme  # the object is the .prg
 tools/mkcart.py --engine ap.prg --boot efboot.bin --eapi eapi/eapi-am29f040-14 \
-                --name c64engine --skip 0xc000:0xe400 -o ap.crt                   # same payload, boxed
+                --name Rasterfahndung --skip 0xc000:0xe400 -o ap.crt              # same payload, boxed
 x64   -warp -sounddev dummy +easyflashcrtwrite -limitcycles 22000000 -exitscreenshot a.png -cartcrt ap.crt
 x64sc -warp -sounddev dummy -autostartprgmode 1 -limitcycles 22000000 -exitscreenshot b.png -autostart ap.prg
 ```

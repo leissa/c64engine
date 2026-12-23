@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tilesets and areas in the editor's own format, and the export that turns one area into what the engine !bin's.
 
-This is the model behind tools/editor.py and has no GUI in it, so everything the editor enforces is checkable here.
+This is the model behind tools/tatort.py and has no GUI in it, so everything the editor enforces is checkable here.
 
 A tileset is `assets/tilesets/<name>.tileset`, JSON: the shared %00 by name, and per used slot sixteen rows of twelve
 hex digits, one VIC colour per multicolor pixel.

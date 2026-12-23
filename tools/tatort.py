@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Edit the engine's tilesets and areas, inside the constraints the C64 and the engine put on them.
+"""Tatort, "crime scene": the tileset and area editor.
 
-  tools/editor.py
+It edits the engine's tilesets and areas, inside the constraints the C64 and the engine put on them.
+
+  tools/tatort.py
 
 Everything it loads and saves is described in tools/c64area.py: tilesets in assets/tilesets/, areas in assets/areas/.
 Export (Ctrl+E) writes the current area into the four .bin files the build reads.
@@ -407,6 +409,8 @@ class MapScroll(QScrollArea):
 # -------------------------------------------------------------------------------------------------------------
 
 class Window(kit.EditorWindow):
+    TITLE = "Tatort"
+
     def __init__(self, project):
         super().__init__(project)
         self.area = None

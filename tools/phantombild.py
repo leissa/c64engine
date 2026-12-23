@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Edit the engine's world sprites: a multicolour sprite with a hires overlay in front of it, drawn as one picture.
+"""Phantombild, "police composite sketch": the sprite editor.
 
-  tools/spriteeditor.py
+It edits the engine's world sprites: a multicolour sprite with a hires overlay in front of it, drawn as one picture.
+
+  tools/phantombild.py
 
 The sets it loads and saves are assets/sprites/<name>.sprites, described in tools/c64sprite.py.
 Export (Ctrl+E) writes the current set to spr/<name>.raw, which is what the build reads.
@@ -522,7 +524,7 @@ class AngleDialog(QDialog):
 # -------------------------------------------------------------------------------------------------------------
 
 class Window(kit.EditorWindow):
-    TITLE = "c64engine sprite editor"
+    TITLE = "Phantombild"
 
     def __init__(self, project):
         super().__init__(project)

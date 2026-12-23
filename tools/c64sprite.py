@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sprite sets in the editor's own format, and the export that turns one into the frames the engine !bin's.
 
-This is the model behind tools/spriteeditor.py and has no GUI in it.
+This is the model behind tools/phantombild.py and has no GUI in it.
 
 A world sprite is two hardware sprites on the same spot: a multicolour one, 12x21 double-wide pixels, under a hires one,
 24x21 pixels of a single colour.

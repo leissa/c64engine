@@ -10,7 +10,7 @@ endif
 
 OUT       ?= engine
 CRT       ?= $(OUT).crt
-CART_NAME ?= c64engine
+CART_NAME ?= Rasterfahndung
 
 # The development cartridge, built from the same sources with the debug switches on.
 # -DDEVELOP=1 is the raster overrun check on its own; -DDEBUG=1 adds the border timing bands and a

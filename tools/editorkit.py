@@ -1,4 +1,4 @@
-"""What tools/editor.py (tiles and areas) and tools/spriteeditor.py share: the widgets and the main window's plumbing.
+"""What tools/tatort.py (tiles and areas) and tools/phantombild.py share: the widgets and the main window's plumbing.
 
 Nothing in here knows what a tile or a sprite is.
 A sheet is a grid of numbered slots, a pixel editor shows the sheet's selection as one picture, a swatch bar holds a
@@ -431,7 +431,7 @@ class DocumentList(QListWidget):
 
 class EditorWindow(QMainWindow):
     """Undo stack, docks, menus and the save question.  self.project has a save() that writes everything."""
-    TITLE = "c64engine editor"
+    TITLE = "Rasterfahndung"    # each editor sets its own
 
     def __init__(self, project):
         super().__init__()
