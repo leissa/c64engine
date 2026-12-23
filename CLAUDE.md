@@ -58,7 +58,7 @@ one that `make` then considers up to date.
 
 ### Cartridge pipeline
 
-`engine.acme` → `engine.obj` and `easyflash.acme` → `efboot.bin`, both fed to `tools/mkcart.py`, which writes
+`src/engine.acme` → `engine.obj` and `src/easyflash.acme` → `efboot.bin`, both fed to `tools/mkcart.py`, which writes
 `engine.crt` directly rather than going through `cartconv -t easy` (explicit control over per-bank placement;
 `cartconv -c` validates the result).
 Tile data is `!bin`'d into the image at the `TILE_*` addresses, so there is no separate asset pipeline — adding a
@@ -79,6 +79,12 @@ runtime, and must stay in sync with `lib/mem.acme`.
 ## Architecture
 
 ### Source layout
+
+All the assembly is under `src/`, and file names in this document are relative to it: `lib/mem.acme` is
+`src/lib/mem.acme`.
+ACME resolves `!source` and `!bin` against the working directory, not against the including file, so every build runs
+from the top of the tree — `acme … src/engine.acme` — and the sources spell their includes `src/...` while the `!bin`
+data files (`map.bin`, `snd/`, `spr/`, …) stay at the top.
 
 `engine.acme` is the link script: it sources everything else and places it — `*=` segments, the `!bin`s and the asserts
 on their sizes, the guard band, and the code-segment overflow `!error`.
@@ -817,7 +823,7 @@ the slack between the VSP and the soft-scroll wait — free, because that wait p
 jams once the stashed line reaches the limit.
 
 ```bash
-acme -DSYSTEM=64 -DDEVELOP=1 -DAGSP_LIMIT=76 -f cbm -o ap.prg engine.acme
+acme -DSYSTEM=64 -DDEVELOP=1 -DAGSP_LIMIT=76 -f cbm -o ap.prg src/engine.acme
 ```
 
 The answer is **75**, constant over a long vertical-scrolling run, as "always 25 raster lines" requires. It is now a
@@ -834,7 +840,7 @@ The skip path keeps the largest Y it ever skipped;
 skipped, plus one.
 
 ```bash
-acme -DSYSTEM=64 -DDEVELOP=1 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=240 -DSPRITE_DROP_LIMIT=43 -f cbm -o ap.prg engine.acme
+acme -DSYSTEM=64 -DDEVELOP=1 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=240 -DSPRITE_DROP_LIMIT=43 -f cbm -o ap.prg src/engine.acme
 ```
 
 The answer, over the whole autopilot and over 5000 frames of constant down+right, is **42** — thirteen lines above
@@ -899,7 +905,7 @@ measured from inside the program with a `jam`, not from images.
 are cheap to run and disagreeing pairs localise the fault immediately:
 
 ```bash
-acme -DSYSTEM=64 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n -f cbm -o ap.prg engine.acme  # the object is the .prg
+acme -DSYSTEM=64 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n -f cbm -o ap.prg src/engine.acme  # the object is the .prg
 tools/mkcart.py --engine ap.prg --boot efboot.bin --eapi eapi/eapi-am29f040-14 \
                 --name c64engine --skip 0xc000:0xe400 -o ap.crt                   # same payload, boxed
 x64   -warp -sounddev dummy +easyflashcrtwrite -limitcycles 22000000 -exitscreenshot a.png -cartcrt ap.crt

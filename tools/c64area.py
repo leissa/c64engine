@@ -54,7 +54,7 @@ class FormatError(Exception):
 
 
 # -------------------------------------------------------------------------------------------------------------
-# config.acme
+# src/config.acme
 # -------------------------------------------------------------------------------------------------------------
 
 def _constant(text, name):
@@ -63,8 +63,8 @@ def _constant(text, name):
 
 
 def engine_constants(root=ROOT):
-    """RING_PHASE and AREA_BACKGROUND from config.acme, plus every disagreement with the sizes the tools assume."""
-    text = open(os.path.join(root, "config.acme")).read()
+    """RING_PHASE and AREA_BACKGROUND from src/config.acme, plus every disagreement with the sizes the tools assume."""
+    text = open(os.path.join(root, "src", "config.acme")).read()
     phase = int(_constant(text, "RING_PHASE"), 0)
     bg_name = _constant(text, "AREA_BACKGROUND")
     bg = gfx.COLOR_NAMES.index(bg_name) if bg_name in gfx.COLOR_NAMES else None
@@ -73,18 +73,18 @@ def engine_constants(root=ROOT):
                        ("TILE_ROWS", TILE_ROWS)):
         got = _constant(text, name)
         if got is not None and got.isdigit() and int(got) != want:
-            mismatches.append(f"{name} is {got} in config.acme, the tools assume {want}")
+            mismatches.append(f"{name} is {got} in src/config.acme, the tools assume {want}")
     return {"phase": phase, "background": bg, "mismatches": mismatches}
 
 
 def set_engine_background(color, root=ROOT):
-    """Rewrite AREA_BACKGROUND in config.acme, keeping the line's alignment and comment."""
-    path = os.path.join(root, "config.acme")
+    """Rewrite AREA_BACKGROUND in src/config.acme, keeping the line's alignment and comment."""
+    path = os.path.join(root, "src", "config.acme")
     text = open(path).read()
     new, n = re.subn(r"^(AREA_BACKGROUND\s*=\s*)\S+", lambda m: m.group(1) + gfx.COLOR_NAMES[color], text, count=1,
                      flags=re.M)
     if n != 1:
-        raise FormatError("config.acme has no AREA_BACKGROUND line")
+        raise FormatError("src/config.acme has no AREA_BACKGROUND line")
     with open(path, "w") as f:
         f.write(new)
 
@@ -375,7 +375,7 @@ def export(area, tileset, root=ROOT):
     eng = engine_constants()        # the repo's, wherever the files went
     if eng["background"] != tileset.bg:
         have = gfx.COLOR_NAMES[eng["background"]] if eng["background"] is not None else "?"
-        warnings.append(f"config.acme has AREA_BACKGROUND = {have}, tileset {tileset.name} is drawn against "
+        warnings.append(f"src/config.acme has AREA_BACKGROUND = {have}, tileset {tileset.name} is drawn against "
                         f"{gfx.COLOR_NAMES[tileset.bg]}")
     warnings += eng["mismatches"]
     return warnings
@@ -394,7 +394,7 @@ def main():
     s = sub.add_parser("import-bins", help="colors/screen/pixels.bin in a directory become a tileset")
     s.add_argument("directory")
     s.add_argument("--name", required=True)
-    s.add_argument("--bg", help="the %%00 the bins were drawn against; default AREA_BACKGROUND from config.acme")
+    s.add_argument("--bg", help="the %%00 the bins were drawn against; default AREA_BACKGROUND from src/config.acme")
     s = sub.add_parser("import-map", help="a 1024 byte map.bin becomes assets/areas/<name>")
     s.add_argument("map")
     s.add_argument("--name", required=True)

@@ -13,10 +13,10 @@
 
 !cpu 6510
 
-!source "lib/mem.acme"
-!source "lib/vic.acme"
-!source "lib/cia.acme"
-!source "lib/std.acme"
+!source "src/lib/mem.acme"
+!source "src/lib/vic.acme"
+!source "src/lib/cia.acme"
+!source "src/lib/std.acme"
 
 SID = $d400
 

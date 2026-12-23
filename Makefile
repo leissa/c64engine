@@ -45,9 +45,11 @@ EAPI_REV  ?= 9c787d3b94697d247342a6146f2e27d69cf916e6
 EAPI_URL  ?= https://raw.githubusercontent.com/luigidifraia/easyflash/$(EAPI_REV)/EasySDK/eapi
 EAPI_SRC  := $(EAPI_DIR)/eapi-am29f040.s $(EAPI_DIR)/eapi_defs.s
 
-ENGINE_ACME := engine.acme
-ENGINE_OBJ  := $(ENGINE_ACME:.acme=.obj)
-EFBOOT_ACME := easyflash.acme
+# acme resolves !source and !bin against the working directory, not the including file, so every build runs from
+# here: the sources say src/... and the data files sit where they are.
+ENGINE_ACME := src/engine.acme
+ENGINE_OBJ  := engine.obj
+EFBOOT_ACME := src/easyflash.acme
 EFBOOT_BIN  := efboot.bin
 
 # Symbols for VICE's monitor: load with `ll "labels.vice"`.
@@ -57,14 +59,14 @@ VICE_LABELS := labels.vice
 # Everything the sources pull in via !source and !bin.
 # The two binaries have separate source lists so that editing one does not rebuild the other, and efboot.bin is
 # filtered out because it is a build product, not tile data.
-LIB_SRC     := $(sort $(wildcard lib/*.acme))
-ENGINE_SRC  := $(sort $(filter-out $(EFBOOT_ACME),$(wildcard *.acme)) $(wildcard test/*.acme)) $(LIB_SRC)
+LIB_SRC     := $(sort $(wildcard src/lib/*.acme))
+ENGINE_SRC  := $(sort $(filter-out $(EFBOOT_ACME),$(wildcard src/*.acme)) $(wildcard src/test/*.acme)) $(LIB_SRC)
 ENGINE_DATA := $(sort $(filter-out $(EFBOOT_BIN),$(wildcard *.bin)) \
                      $(wildcard snd/*.bin) $(wildcard spr/*.raw))
 
 # Memory the engine builds at runtime, so it does not have to travel in the cartridge:
 # BITMAP ($c000-$dfff) and SCREEN ($e000-$e3ff), both filled by init_screen.
-# Keep in sync with lib/mem.acme.
+# Keep in sync with src/lib/mem.acme.
 CART_SKIP ?= 0xc000:0xe400
 
 # use 'make Q=' to get a verbose output of all commands
@@ -107,7 +109,7 @@ $(CRT): $(ENGINE_OBJ) $(EFBOOT_BIN) $(EAPI) $(MKCART)
 	@echo '===> MKCART $@'
 	$(Q)$(call mkcart,$(ENGINE_OBJ),$@)
 
-# Headless autopilot run; see tools/regress.sh and test/autopilot.acme.
+# Headless autopilot run; see tools/regress.sh and src/test/autopilot.acme.
 # Pass a previously captured directory to also diff rendering:
 #   make regress REGRESS_REF=regress-before
 regress:

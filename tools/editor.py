@@ -17,7 +17,7 @@ What it shows rather than enforces:
 
   - the sprite-pointer cells.  The screen ring puts the eight sprite pointers inside screen memory, so eight char
     cells of every 1024 take their %01/%10 colours from bytes the multiplexer rewrites every frame (RING_PHASE in
-    config.acme says which).  Each gets a faint outline; one whose tile spends %01 or %10 there -- i.e. uses two or
+    src/config.acme says which).  Each gets a faint outline; one whose tile spends %01 or %10 there -- i.e. uses two or
     more colours besides %00 in that cell -- will visibly blink in the engine, and is outlined in magenta instead.
     The camera reaches every edge of the area, so every one of them can be seen.
 
@@ -703,7 +703,7 @@ class Window(QMainWindow):
         self.resize(1600, 1000)
         self.update_title()
         for m in project.mismatches:
-            self.status("config.acme: " + m)
+            self.status("src/config.acme: " + m)
 
     def dock(self, title, widget, where):
         d = QDockWidget(title, self)
@@ -987,7 +987,7 @@ class Window(QMainWindow):
         ts = self.tileset
         if self.project.engine_bg != ts.bg:
             have = gfx.COLOR_NAMES[self.project.engine_bg] if self.project.engine_bg is not None else "?"
-            r = QMessageBox.question(self, "Export", f"config.acme has AREA_BACKGROUND = {have}, but tileset "
+            r = QMessageBox.question(self, "Export", f"src/config.acme has AREA_BACKGROUND = {have}, but tileset "
                                      f"{ts.name} is drawn against {gfx.COLOR_NAMES[ts.bg]}.\n\n"
                                      f"Set AREA_BACKGROUND to {gfx.COLOR_NAMES[ts.bg]}?",
                                      QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)

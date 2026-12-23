@@ -2,7 +2,7 @@
 #
 # Measure the off-screen raster budget: the raster line the worst frame's last_irq finishes on.
 #
-# Builds engine.acme with -DSTICK_DIAGONALS (the stick cycles all four diagonals, see test/autopilot.acme), -DDEVELOP (the
+# Builds engine.acme with -DSTICK_DIAGONALS (the stick cycles all four diagonals, see src/test/autopilot.acme), -DDEVELOP (the
 # overrun check that jams) and -DOVERRUN_LIMIT=t (that check's threshold) for every t in LO..HI, runs them all in
 # parallel for CYCLES million cycles each, and reports the lowest threshold that does not jam.
 # That is the line the worst frame ended on; the shipped check's limit is LINE_0-1 = 44, so a reading of 44 just
@@ -36,7 +36,7 @@ mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/vice"
 
 for t in $(seq "$LO" "$HI"); do
     $ACME_BIN -DSYSTEM=64 -DDEVELOP=1 -DSTICK_DIAGONALS=1 -DOVERRUN_LIMIT="$t" \
-              -f cbm -o "$OUT/b$t.prg" engine.acme > "$OUT/build$t.log" 2>&1 || {
+              -f cbm -o "$OUT/b$t.prg" src/engine.acme > "$OUT/build$t.log" 2>&1 || {
         echo "FAIL build (threshold=$t)"; cat "$OUT/build$t.log"; exit 1; }
 done
 

@@ -2,7 +2,7 @@
 #
 # Headless regression run for the engine.
 #
-# Builds engine.acme with -DAUTOPILOT (see test/autopilot.acme) at a series of stop
+# Builds engine.acme with -DAUTOPILOT (see src/test/autopilot.acme) at a series of stop
 # frames, runs each one in VICE with no display, and reports:
 #
 #   * any `jam`, which under -DDEVELOP means the frame's work ran past LINE_0-1,
@@ -48,7 +48,7 @@ mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/vice"
 
 for n in $STOPS; do
     $ACME_BIN -DSYSTEM=64 -DDEVELOP=1 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES="$n" \
-          -f cbm -o "$OUT/ap$n.prg" engine.acme > "$OUT/build$n.log" 2>&1 || {
+          -f cbm -o "$OUT/ap$n.prg" src/engine.acme > "$OUT/build$n.log" 2>&1 || {
         echo "FAIL build (stop=$n)"; cat "$OUT/build$n.log"; exit 1; }
 
     $X64SC -default -warp -sounddev dummy -jamaction 5 \

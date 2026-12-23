@@ -3,7 +3,7 @@
 
 Scene images only suit field-like terrain.  Object-like biomes -- forest, village, castle -- are discrete things
 whose content is internal texture, and at 12x16 multicolor pixels that texture is noise; they have to be authored.
-This is the authoring path: one character per multicolor pixel, colors named the way lib/vic.acme names them, and
+This is the authoring path: one character per multicolor pixel, colors named the way src/lib/vic.acme names them, and
 the tool works out the color planes.
 
   tools/mktiles.py assets/tiles/forest.tiles -o . --sheet /tmp/forest.png
@@ -129,7 +129,7 @@ def parse(path):
             if word[0] == "_":
                 fail(path, n, "'_' is reserved: it means 'show the ground here'")
             if word[1] not in gfx.COLOR_NAMES:
-                fail(path, n, f"unknown color {word[1]!r}; lib/vic.acme names them {', '.join(gfx.COLOR_NAMES)}")
+                fail(path, n, f"unknown color {word[1]!r}; src/lib/vic.acme names them {', '.join(gfx.COLOR_NAMES)}")
             palette[word[0]] = gfx.COLOR_NAMES.index(word[1])
         elif blocks and blocks[-1].kind != "wang":
             blocks[-1].art.append((n, line))

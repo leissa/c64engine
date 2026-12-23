@@ -3,7 +3,7 @@
 
 This module owns the byte layout and nothing else owns it, because that is the part that must not drift between
 tools/img2area.py (scene images) and tools/mktiles.py (authored text tilesets).  See README.md's Tile-Copying
-section for the layout, and lib/mem.acme for where the planes land.
+section for the layout, and src/lib/mem.acme for where the planes land.
 
 The three tileset files are plane-major -- TILE_<what> + char*TILES + tile -- so all TILES bytes for char 0 come
 first, then char 1, and so on.  pixels.bin has eight planes per char, one per pixel row.
@@ -13,10 +13,10 @@ import itertools
 import numpy as np
 from PIL import Image
 
-AREA_COLS = AREA_ROWS = 32                  # AREA_COLS / AREA_ROWS in config.acme
-TILE_COLS, TILE_ROWS = 3, 2                 # TILE_COLS / TILE_ROWS in config.acme
+AREA_COLS = AREA_ROWS = 32                  # AREA_COLS / AREA_ROWS in src/config.acme
+TILE_COLS, TILE_ROWS = 3, 2                 # TILE_COLS / TILE_ROWS in src/config.acme
 TILE_CHARS = TILE_COLS * TILE_ROWS
-TILES = 128                                 # TILES in config.acme -- the tileset's capacity
+TILES = 128                                 # TILES in src/config.acme -- the tileset's capacity
 
 MC_PER_CHAR = 4                             # multicolor pixels across one char
 ROWS_PER_CHAR = 8
@@ -39,7 +39,7 @@ PALETTES = {
                  (0x6c, 0x6c, 0x6c), (0x9a, 0xd2, 0x84), (0x6c, 0x5e, 0xb5), (0x95, 0x95, 0x95)],
 }
 
-# The sixteen colors as lib/vic.acme names them, so a tileset source and the engine share one vocabulary.
+# The sixteen colors as src/lib/vic.acme names them, so a tileset source and the engine share one vocabulary.
 COLOR_NAMES = ["BLACK", "WHITE", "RED", "CYAN", "PURPLE", "GREEN", "BLUE", "YELLOW",
                "ORANGE", "BROWN", "LIGHT_RED", "DARK_GREY", "GREY", "LIGHT_GREEN", "LIGHT_BLUE", "LIGHT_GREY"]
 

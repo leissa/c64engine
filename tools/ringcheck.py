@@ -52,12 +52,12 @@ def cell_codes(pixels, tile, char):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("-d", "--dir", default=".", help="directory holding map.bin and the tileset")
-    p.add_argument("--phase", type=int, default=None, help="default: RING_PHASE from config.acme")
+    p.add_argument("--phase", type=int, default=None, help="default: RING_PHASE from src/config.acme")
     p.add_argument("--all", action="store_true", help="also list cells outside the map (there are none)")
     a = p.parse_args()
     if a.phase is None:
         import re
-        text = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.acme")).read()
+        text = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "config.acme")).read()
         a.phase = int(re.search(r"^RING_PHASE\s*=\s*(\d+)", text, re.M).group(1))
 
     amap = np.fromfile(os.path.join(a.dir, "map.bin"), dtype=np.uint8).reshape(gfx.AREA_ROWS, gfx.AREA_COLS)

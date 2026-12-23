@@ -79,7 +79,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           base=${{ github.event.pull_request.base.sha }}
-          if git grep -q STICK_DIAGONALS "$base" -- joystick.acme test/autopilot.acme; then
+          if git grep -q STICK_DIAGONALS "$base" -- joystick.acme test/autopilot.acme src/joystick.acme src/test/autopilot.acme; then
             make difftest DIFF_REF="$base"
           else
             echo "base has no -DSTICK_DIAGONALS, skipping"

@@ -40,10 +40,13 @@ else
 fi
 NEW_SRC=$(pwd)
 
-# acme resolves !source and !bin against the working directory, so each side builds in its own tree
+# acme resolves !source and !bin against the working directory, so each side builds in its own tree.
+# A reference from before the sources moved into src/ has engine.acme at the top.
 build() { # <srcdir> <outdir> <frames>
+    main=src/engine.acme
+    [ -f "$1/$main" ] || main=engine.acme
     (cd "$1" && $ACME_BIN -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES="$3" \
-                          -f cbm -o "$2/d$3.prg" engine.acme > "$2/build$3.log" 2>&1) || {
+                          -f cbm -o "$2/d$3.prg" "$main" > "$2/build$3.log" 2>&1) || {
         echo "FAIL build of $1 (frames=$3)"; cat "$2/build$3.log"; exit 1; }
 }
 for n in $FRAMES; do

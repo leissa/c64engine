@@ -48,7 +48,7 @@ Hold `RUN/STOP` while the machine resets to switch the cartridge off and drop to
 
 The cartridge does not fit in ROM: the tile data at `$3000-$adff` lies straight through both cartridge windows, so a
 small boot stub in bank 0 copies everything into RAM, switches the cartridge off and jumps to the engine.
-See `easyflash.acme` and `tools/mkcart.py`.
+See `src/easyflash.acme` and `tools/mkcart.py`.
 
 Note that `make run` passes `+easyflashcrtwrite`.
 VICE otherwise writes the cartridge image back on exit, which rewrites the name and drops every unused bank from
@@ -124,7 +124,7 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
 
     Upper 4 bits are ignored, lower 4 bits are the color for `%11`.
 
-  Color `%00` (the shared background color) is `AREA_BACKGROUND` in `config.acme`, green for the demo area.
+  Color `%00` (the shared background color) is `AREA_BACKGROUND` in `src/config.acme`, green for the demo area.
   It wants to be the color the area is mostly made of, because that leaves each cell's three own colors for detail.
   If you are generating your own tile data, it is advised to give priority to color number `%11`.
   In this way it is possible to reduce the problem of the sprite pointers overwriting the screen colors if certain
@@ -161,7 +161,7 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
   tools/ringphase.py --phase 344 --art
   ```
 
-  All four files are linked into the image by `engine.acme` at the addresses given in `lib/mem.acme`, and travel in
+  All four files are linked into the image by `src/engine.acme` at the addresses given in `src/lib/mem.acme`, and travel in
   the cartridge from there — there is no separate asset pipeline.
 
 ## Development
