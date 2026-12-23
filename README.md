@@ -1,5 +1,13 @@
 # c64engine
 
+[![CI](https://github.com/leissa/c64engine/actions/workflows/ci.yml/badge.svg)](https://github.com/leissa/c64engine/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE.txt)
+[![Platform: C64](https://img.shields.io/badge/platform-Commodore%2064-8b6f47.svg)](https://en.wikipedia.org/wiki/Commodore_64)
+[![CPU: 6510](https://img.shields.io/badge/cpu-6510-6c5eb5.svg)](https://en.wikipedia.org/wiki/MOS_Technology_6510)
+[![Assembler: ACME](https://img.shields.io/badge/assembler-ACME%200.97-informational.svg)](https://sourceforge.net/projects/acme-crossass/)
+[![Cartridge: EasyFlash](https://img.shields.io/badge/cartridge-EasyFlash%201%20MiB-orange.svg)](http://skoe.de/easyflash/)
+[![Scrolling: AGSP 8-way](https://img.shields.io/badge/scrolling-AGSP%208--way-brightgreen.svg)](https://codebase64.net/doku.php?id=base:agsp_any_given_screen_position)
+
 A game engine for the c64.
 
 ## Building
