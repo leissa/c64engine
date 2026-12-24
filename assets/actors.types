@@ -1,16 +1,16 @@
 # The actor types.  What the columns mean is at the top of tools/c64actor.py, which exports this as types.acme.
 # Test data so far: the test.<n> sprites are patterns engine.acme generates.
 #
-# name     sprite   %10          overlay     speed  leaving  routine
-wanderer   hero.1   -            -           1/2    resume   walk
-box4       test.4   PURPLE       DARK_GREY   1      restart  walk
-box5       test.5   GREEN        LIGHT_RED   1/4    gone     walk
-box6       test.6   BLUE         BROWN       3/4    resume   patrol
-box7       test.7   YELLOW       ORANGE      1/2    restart  walk
-box8       test.8   ORANGE       YELLOW      1/4    resume   walk
-box9       test.9   BROWN        BLUE        3/4    restart  walk
-box10      test.10  LIGHT_RED    GREEN       1/2    resume   walk
-box13      test.13  LIGHT_GREEN  RED         1      restart  patrol
-box14      test.14  LIGHT_BLUE   WHITE       1/4    restart  walk
-box15      test.15  LIGHT_GREY   BLACK       1      resume   walk
-ghost      hero.1   WHITE        LIGHT_BLUE  3/4    gone     patrol
+# name     sprite   %10          overlay     speed  routine
+wanderer   hero.1   -            -           1/2    walk
+box4       test.4   PURPLE       DARK_GREY   1      walk
+box5       test.5   GREEN        LIGHT_RED   1/4    walk
+box6       test.6   BLUE         BROWN       3/4    patrol
+box7       test.7   YELLOW       ORANGE      1/2    walk
+box8       test.8   ORANGE       YELLOW      1/4    walk
+box9       test.9   BROWN        BLUE        3/4    walk
+box10      test.10  LIGHT_RED    GREEN       1/2    walk
+box13      test.13  LIGHT_GREEN  RED         1      patrol
+box14      test.14  LIGHT_BLUE   WHITE       1/4    walk
+box15      test.15  LIGHT_GREY   BLACK       1      walk
+ghost      hero.1   WHITE        LIGHT_BLUE  3/4    patrol

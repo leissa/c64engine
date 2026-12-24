@@ -72,7 +72,8 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
 
   The game logic knows **actors**, which live at a position in the area and do not care about the camera; the joystick
   moves the first one, which the camera follows.
-  An area has up to 128 of them placed in it, and the up to 20 near the camera are active.
+  An area has up to 15 others placed in it.
+  Those far from the camera sleep, and go on where they were when it comes back.
   See [Actor types](#actor-types) for how to define them and [Tatort](#tatort-tilesets-areas-and-actors) for how to place
   them.
   Their code runs in the main loop, outside the interrupts, and turns the visible ones into sprites every frame.
@@ -137,7 +138,8 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
 
   `ground.bin` is a single byte per tile and says where it is not free to walk: a bit for each of its six chars, and in
   the top two bits whether those are wall, water or something that hurts.
-  Walls and water stop the hero, the other actors do not look at it yet, and nothing hurts so far.
+  Walls and water stop the hero and make the other actors turn round; nothing hurts so far.
+  An actor placed inside a wall or in water can walk out of it, but not back in.
 
   Color `%00` (the shared background color) is `AREA_BACKGROUND` in `area.acme`, which the export writes from the tileset; green for the demo area.
   It wants to be the color the area is mostly made of, because that leaves each cell's three own colors for detail.
@@ -236,7 +238,7 @@ spoil: magenta where the tile there will blink.
 
 New areas and tilesets are in the Area and Tileset menus, and so is changing the background color `%00`.
 Actors sit on a grid of 2 pixels, the engine's unit for everything that moves.
-At most 20 are active around the camera, so in a crowded place some will not appear.
+An area holds up to 15 of them besides the hero.
 
 ### Actor types
 
@@ -244,9 +246,9 @@ At most 20 are active around the camera, so in a crowded place some will not app
 Tatort reads it at start-up, so restart it after a change.
 
 ```
-# name     sprite   %10     overlay     speed  leaving  routine
-wanderer   hero.1   -       -           1/2    resume   walk
-ghost      hero.1   WHITE   LIGHT_BLUE  3/4    gone     patrol
+# name     sprite   %10     overlay     speed  routine
+wanderer   hero.1   -       -           1/2    walk
+ghost      hero.1   WHITE   LIGHT_BLUE  3/4    patrol
 ```
 
 - `name`: lower case letters, digits and `_`.
@@ -255,13 +257,11 @@ ghost      hero.1   WHITE   LIGHT_BLUE  3/4    gone     patrol
   `test.<n>` is one of the test patterns `src/engine.acme` generates.
 - `%10`, `overlay`: the type's own two colors, or `-` for those the sprite was drawn with.
 - `speed`: `1`, `3/4`, `1/2` or `1/4` of the hero's, which is 2 pixels a frame.
-- `leaving`: what happens once the camera has left the actor behind.
-  `restart` puts it back to its place, `resume` lets it go on where it was, and `gone` means it does not come back.
 - `routine`: what steers it.
-  `walk` goes straight on and turns round at the area's edge; `patrol` walks in a square.
+  `walk` goes straight on and turns round at walls, water and the area's edge; `patrol` walks in a square.
 
 A new routine is a label `act_<name>` in `src/actors.acme`, next to `act_patrol`.
-It is called once a frame for every active actor of the type, with the actor in `x`, and sets `ACTOR_DIR`; the main loop
+It is called once a frame for every actor of the type that is near the camera, with the actor in `x`, and sets `ACTOR_DIR`; the main loop
 does the moving.
 
 ### Phantombild: sprites

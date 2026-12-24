@@ -13,16 +13,16 @@ ACTOR_TYPE_BOX15 = 10
 ACTOR_TYPE_GHOST = 11
 
 !macro type_table .field {
-    +type .field, HERO_1_FRAME, HERO_1_COLOR_A, HERO_1_COLOR_B, SPEED_HALF, LEAVE_RESUME, act_walk
-    +type .field, SPRITE_FRAMES_BASE + 8, PURPLE, DARK_GREY, SPEED_FULL, LEAVE_RESTART, act_walk
-    +type .field, SPRITE_FRAMES_BASE + 10, GREEN, LIGHT_RED, SPEED_QUARTER, LEAVE_GONE, act_walk
-    +type .field, SPRITE_FRAMES_BASE + 12, BLUE, BROWN, SPEED_3_4, LEAVE_RESUME, act_patrol
-    +type .field, SPRITE_FRAMES_BASE + 14, YELLOW, ORANGE, SPEED_HALF, LEAVE_RESTART, act_walk
-    +type .field, SPRITE_FRAMES_BASE + 16, ORANGE, YELLOW, SPEED_QUARTER, LEAVE_RESUME, act_walk
-    +type .field, SPRITE_FRAMES_BASE + 18, BROWN, BLUE, SPEED_3_4, LEAVE_RESTART, act_walk
-    +type .field, SPRITE_FRAMES_BASE + 20, LIGHT_RED, GREEN, SPEED_HALF, LEAVE_RESUME, act_walk
-    +type .field, SPRITE_FRAMES_BASE + 26, LIGHT_GREEN, RED, SPEED_FULL, LEAVE_RESTART, act_patrol
-    +type .field, SPRITE_FRAMES_BASE + 28, LIGHT_BLUE, WHITE, SPEED_QUARTER, LEAVE_RESTART, act_walk
-    +type .field, SPRITE_FRAMES_BASE + 30, LIGHT_GREY, BLACK, SPEED_FULL, LEAVE_RESUME, act_walk
-    +type .field, HERO_1_FRAME, WHITE, LIGHT_BLUE, SPEED_3_4, LEAVE_GONE, act_patrol
+    +type .field, HERO_1_FRAME, HERO_1_COLOR_A, HERO_1_COLOR_B, SPEED_HALF, act_walk
+    +type .field, SPRITE_FRAMES_BASE + 8, PURPLE, DARK_GREY, SPEED_FULL, act_walk
+    +type .field, SPRITE_FRAMES_BASE + 10, GREEN, LIGHT_RED, SPEED_QUARTER, act_walk
+    +type .field, SPRITE_FRAMES_BASE + 12, BLUE, BROWN, SPEED_3_4, act_patrol
+    +type .field, SPRITE_FRAMES_BASE + 14, YELLOW, ORANGE, SPEED_HALF, act_walk
+    +type .field, SPRITE_FRAMES_BASE + 16, ORANGE, YELLOW, SPEED_QUARTER, act_walk
+    +type .field, SPRITE_FRAMES_BASE + 18, BROWN, BLUE, SPEED_3_4, act_walk
+    +type .field, SPRITE_FRAMES_BASE + 20, LIGHT_RED, GREEN, SPEED_HALF, act_walk
+    +type .field, SPRITE_FRAMES_BASE + 26, LIGHT_GREEN, RED, SPEED_FULL, act_patrol
+    +type .field, SPRITE_FRAMES_BASE + 28, LIGHT_BLUE, WHITE, SPEED_QUARTER, act_walk
+    +type .field, SPRITE_FRAMES_BASE + 30, LIGHT_GREY, BLACK, SPEED_FULL, act_walk
+    +type .field, HERO_1_FRAME, WHITE, LIGHT_BLUE, SPEED_3_4, act_patrol
 }

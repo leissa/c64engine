@@ -132,7 +132,7 @@ Highlights:
   Sprite pointers live at `SPRITE_PTR = SCREEN+$0400-8`.
 - The area's tileset is `TILE_COLOR`/`TILE_SCREEN` (768 bytes each) and `TILE_PIXELS` (`$9600-$adff`, 6k), each base a multiple of `TILES` — see _Tile copying_ for why that alignment is worth raster lines.
 - `TILE_GROUND` (`$8f80-$8fff`) says which chars of a tile are not free to walk on, see _Ground_.
-  `$ae00-$bfff` is free and so is `$5000-$8f7f` — `$3400-$357f` is the map's guard band, see _The camera_, and the actors'
+  `$ae00-$bfff` is free and so is `$6800-$8f7f`; `$5000-$67ff` is `GROUND_MAP`, not linked but built at start-up — `$3400-$357f` is the map's guard band, see _The camera_, and the actors'
   tables and the display lists are at `$3600-$3bab`, the main loop at `MAIN_CODE` = `$3c00` — so RAM is not the constraint here; the code segment's ~1.1k against `SONG_DATA` is.
   The 4k of RAM under the I/O area is part of the bitmap, so `tiles.acme` toggles `RAM_ROM_SELECTION` to `ALL_RAM` around pixel writes.
 - `$0200-$07ff` belongs to the cartridge boot: `EF_COPIER` (the relocated copier), `EF_TBL_RAM` (the chunk table,
@@ -247,12 +247,20 @@ One kind per tile is the price of the byte; marking per char is what lets a shor
 A free tile is 0, so test the char bits before the kind.
 `GROUND_KINDS` in `tools/c64area.py` is the same list; the `.tileset` spells it as two rows of `.`, `#`, `~`, `!`.
 
-**`check_ground` in `actors.acme` is what reads it**: for an actor in x it returns what is left of its `ACTOR_DIR`.
+**The actors do not read it but `GROUND_MAP`**, a byte per char of the area (6k at `$5000`) that `build_ground` makes out of
+`map.bin` and `ground.bin` at start-up, in about a third of a second. It has to run again whenever either changes.
+Its bits say whether this char, this or the one to the right, and this or the one below stop actors, so a box of one char
+finds out about whatever side it moves to with one look, wherever it stands. Looking up map, tile and bit each time was up to 450
+cycles for one actor.
 Walls and water stop alike, `GROUND_HURTS` stops nobody and does nothing yet.
-What it tests is `FOOT_*`, a box of one char at the feet, moving a quarter of a char a step, so there is only something to
-look up when the box is flush with the grid. y goes first and x from where y led to, which makes an actor slide along walls.
-**Only the hero asks it**; the others still walk through everything, because a call takes up to about 450 cycles and the main
-loop does not have that 20 times.
+
+The main loop's movement code calls `row_ahead`/`col_ahead`, the same for the hero and everybody else, and only when the foot
+box (`FOOT_*`, one char) is flush with the chars and about to enter new ones, every fourth step.
+y goes first and x from where y led to, which makes the hero slide along walls; other actors turn round.
+**There are `GROUND_LOOKS` (6) looks a frame for all actors but the hero**, and who gets none stands still for that frame. That is
+the way to save time here: skipping the look instead would let an actor into a wall.
+An actor that stands in a wall or in water already is not stopped until it is out; several of the demo's start in the lake.
+
 **With `-DAUTOPILOT` or `-DSTICK_DIAGONALS` the hero ignores the answer** (`SCRIPTED_STICK`): the scripts have to scroll to the
 area's corners whatever stands there. So no `make` target sees a collision, only the time it takes.
 
@@ -385,7 +393,7 @@ startup (brown and grey).
 
 **An actor is what the game logic sees, a sprite is what the multiplexer shows**, and data only goes from the first to
 the second. An actor has a position in the area that does not change when the camera moves; a sprite is a screen
-position, a frame and two colours for one frame. There can be far more actors than sprites.
+position, a frame and two colours for one frame.
 
 **Everything in the world counts in units of 2 pixels**, like the camera: actor y is a byte, 0-255. x is 0-383, so
 `ACTOR_X` counts double units and `ACTOR_X_ODD` has the odd one in bit 7; visibility needs only `ACTOR_X`. Raster lines
@@ -393,23 +401,18 @@ start below the conversion: `SPRITE_LIST_Y` is in lines because the multiplexer 
 The conversion's offsets, `SCREEN_OFFSET_X`/`_Y`, derive from the camera's calibration and are checked pixel for pixel.
 Slow actors do not move every frame: `ACTOR_SPEED` is a pattern of 8 frames.
 
-**An actor is placed, and active only near the camera.** The area places up to `PLACED_MAX` (128) of them, and
-`+spawn_actors` gives one of the `ACTORS` (20) slots to each whose place comes within `NEAR_MARGIN` of the picture. It
-takes the slot back when the actor is further away than that. Actor 0 is the hero and never dropped.
-
-- What a dropped actor does is up to its type: `restart` at its place, `resume` where it was, or be `gone`.
-  `resume` writes position and direction back into the `PLACED_*` tables, so those are state, not constants.
-- Actors appear only outside the picture. One whose place is in the picture waits until the place is out of sight.
-- With all slots taken nobody is spawned, so a crowded place stays emptier than it was drawn.
-- `ACTOR_ORDER` holds the `ACTIVE` actors first and the free slots behind them.
+**An area has the hero and up to 15 others**, `PLACED_MAX` = `ACTORS`-1, villagers included. Actor 0 is the hero, actor _n_ is
+row _n_-1 of the area's table, and `+load_actors` fills the tables from it at start-up; there is no spawning after that.
+**Who is further than `NEAR_MARGIN` from the picture sleeps**: the main loop does not move it, so it goes on from there
+when the camera is back. `ALIVE` counts the actors in `ACTOR_ORDER`; nobody can die yet.
 
 **The types are `assets/actors.types`**, a text table for all areas, edited by hand; `tools/c64actor.py` describes its
 columns and exports it as `types.acme`. Areas name types, so rows can move; the engine's numbers are the row's.
 **Where actors stand is part of the area** and edited in Tatort (`A`), whose Ctrl+E writes `placed.acme` and
 `types.acme`. Tatort reads the types at start-up and draws the test patterns, which only the engine has, as boxes.
 
-**A type's routine is `act_<name>` in `actors.acme`**, called once a frame for each active actor to set `ACTOR_DIR`; the
-main loop does the moving and turns it round at the edges. `act_walk` is 0: no routine, and no call. A new one needs only
+**A type's routine is `act_<name>` in `actors.acme`**, called once a frame for each actor awake to set `ACTOR_DIR`; the
+main loop does the moving and turns it round at the edges, walls and water. `act_walk` is 0: no routine, and no call. A new one needs only
 the label and a row using it, the tools find it by the label.
 
 **The logic runs in the main loop, not in an interrupt**, in the time the raster chain leaves over. `FRAME_READY` hands
@@ -744,7 +747,7 @@ It also wants to stay a power of two with `TILE_COLOR`/`TILE_SCREEN`/`TILE_PIXEL
 
 `SPRITES` is only how many entries a display list has: 0, or up to 25, because two lists share a page.
 `PANEL_SPRITES` must be exactly `2 * SPRITE_SLOTS`, i.e. cover all eight hardware sprites.
-How many actors can be active is `ACTORS` in `lib/mem.acme`, at most 24, and what limits that is time in the main loop.
+How many actors an area can have is `ACTORS` in `lib/mem.acme`, the hero included, at most 24.
 
 ## Conventions
 
@@ -972,9 +975,11 @@ not ready in time, so the highest n that does not jam is the time left in the wo
 acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o build/ap.prg src/engine.acme
 ```
 
-With 20 slots (`ACTORS`) and the 89 placed test actors that is 8, about 550 cycles, with a `CLIP_BUDGET` of 24.
-Before the hero's `check_ground` it was 14, and all the numbers below are from before that too: a `CLIP_BUDGET` of 28 left between 8 and 11. Before sprites were clipped it was 36. The slot count decides it as well: before there
-were routines to call, 24 slots left 11, 20 left 37, 16 between 45 and 50, and 12 more than 60.
+**Run it for 800M cycles**, about 40,000 frames: the worst frames are rare. With 18 slots 200M cycles read 11 and 400M read 1.
+With the `demo` area's 15 actors, a `CLIP_BUDGET` of 24 and 800M cycles it is between 64 and 72, more than 4000 cycles.
+What decides it is how many actors are awake and in the picture, so it depends on the area: with all 16 slots taken by actors
+near the camera, which 89 placed ones could do before there was a fixed number, it was 12, about 780 cycles.
+Nothing has to fit the rare worst frame: a late one only skips a game step. It matters when frames are late regularly.
 Before any of it the worst frame left the main loop about 6000 cycles, with the sort and the scheduling still in
 `last_irq`.
 

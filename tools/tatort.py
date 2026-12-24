@@ -610,7 +610,7 @@ class Window(kit.EditorWindow):
         self.dock("Areas", self.area_list, Qt.LeftDockWidgetArea)
         self.type_list = kit.DocumentList()
         self.type_list.picked.connect(self.type_selected)
-        self.type_list.fill({n: f"{n}  ({t.leaving}, {t.routine}, {t.speed})" for n, t in project.types.items()})
+        self.type_list.fill({n: f"{n}  ({t.routine}, {t.speed})" for n, t in project.types.items()})
         self.actor_dock = self.dock("Actors", self.type_list, Qt.LeftDockWidgetArea)
         self.sheet_dock = self.dock("Tileset", self.sheet, Qt.RightDockWidgetArea)
         tile = QWidget()
@@ -761,7 +761,7 @@ class Window(kit.EditorWindow):
         a = self.area.actors[i]
         t = self.project.types.get(a["type"])
         return (f"{n}  — actor {i}: {a['type']} at ({a['x']},{a['y']}), {a['dir'] or 'standing'}; "
-                + (f"speed {t.speed}, {t.leaving}, {t.routine}" if t else "there is no such type"))
+                + (f"speed {t.speed}, {t.routine}" if t else "there is no such type"))
 
     def edit_actors(self, text, change):
         """Apply change(list) to a copy of the area's actors as one undo step."""

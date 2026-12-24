@@ -6,15 +6,11 @@
 ; Data only goes one way: every frame the visible actors are written out as a new display list, and nothing reads a
 ; sprite back.
 ;
-; An area can have far more actors than the logic has time for, so they come in two stages:
+; Actor 0 is the hero, actor n is row n-1 of the area's table, up to ACTORS-1 of them.  +load_actors makes them out of
+; the table when the area is entered, and each keeps its number until then.
+; Who is far from the camera sleeps: it stays where it is, and goes on when the camera is back.  See +set_near.
 ;
-;   placed   up to PLACED_MAX, in the area's table: a type, where it starts and which way it goes.  Nearly free.
-;   active   up to ACTORS, in the tables here: near the camera, moving, maybe visible.  Actor 0 is the hero, always.
-;
-; +spawn_actors makes placed ones active when the camera comes near and drops them when they are far from it.  What
-; becomes of a dropped one is up to its type: see LEAVE_*.
-;
-; Neither table is written here: types.acme is the export of assets/actors.types (tools/c64actor.py), placed.acme that
+; Neither that table nor the types' is written here: types.acme is the export of assets/actors.types (tools/c64actor.py), placed.acme that
 ; of the area (tools/tatort.py).
 ;
 ; All of this runs outside the interrupts, in the time the raster chain leaves over while the picture is drawn:
@@ -89,12 +85,16 @@ HERO_Y_INIT = CAMERA_Y_INIT + HERO_Y
 ACTOR_Y_FIRST = 0
 
 ; What of an actor has to stand on free ground, in units from its position: a box of one char around its feet.
-; check_ground counts on its size, and on it being a whole number of chars from the left.
+; row_ahead and col_ahead count on its size, and on it being a whole number of chars from the left.
 FOOT_X    = 4
 FOOT_Y    = 7
 FOOT_SIZE = 8 / SCROLL_SPEED
-!if FOOT_SIZE != 4 or FOOT_X % FOOT_SIZE != 0 or ACTOR_Y_LIMIT + FOOT_Y + FOOT_SIZE > 256 {
-    !error "check_ground cannot do this foot box"
+; Its char column for an ACTOR_X of 0, its char row for the first ACTOR_Y that is flush, and which these are modulo a char.
+FOOT_COL     = FOOT_X / FOOT_SIZE
+FOOT_ROW     = (FOOT_Y + FOOT_SIZE-1) / FOOT_SIZE
+FOOT_Y_FLUSH = FOOT_ROW*FOOT_SIZE - FOOT_Y
+!if FOOT_SIZE != 4 or FOOT_X % FOOT_SIZE != 0 or FOOT_Y_FLUSH = 0 or ACTOR_Y_LIMIT + FOOT_Y + FOOT_SIZE > 256 {
+    !error "the ground code cannot do this foot box"
 }
 
 ; ---- tables ------------------------------------------------------------------
@@ -110,21 +110,15 @@ SPEED_3_4     = %11101110
 SPEED_HALF    = %10101010
 SPEED_QUARTER = %10001000
 
-; What happens to an actor the camera has left behind, by type.  +spawn_actors takes these apart as bits.
-LEAVE_RESTART = 0           ; starts over at its place
-LEAVE_RESUME  = 1           ; goes on where it was
-LEAVE_GONE    = 2           ; does not come back
-
 ; Both tables are instantiated once per field, so that a row stays a row in the export and a column in memory.
 ; The actor types, a row each in types.acme:
-!macro type .field, .frame, .color_a, .color_b, .speed, .leave, .routine {
+!macro type .field, .frame, .color_a, .color_b, .speed, .routine {
     !if .field = 0 { !by .frame }
     !if .field = 1 { !by .color_a }
     !if .field = 2 { !by .color_b }
     !if .field = 3 { !by .speed }
-    !if .field = 4 { !by .leave }
-    !if .field = 5 { !by <.routine }
-    !if .field = 6 { !by >.routine }
+    !if .field = 4 { !by <.routine }
+    !if .field = 5 { !by >.routine }
 }
 
 ; The placed actors, a row each in placed.acme: x and y in units, type, direction.
@@ -138,27 +132,22 @@ LEAVE_GONE    = 2           ; does not come back
     !if .field = 3 { !by .dir }
 }
 
-; Placed by engine.acme at PLACED_DATA.  Every column starts so that no indexed read pays for a page crossing.
+; Placed by engine.acme at PLACED_DATA.  Only +load_actors reads it.
 !macro actor_data {
 PLACED_X    +placed_table 0
 !if * - PLACED_X != PLACED {
     !error "placed.acme says PLACED = ", PLACED, " but has ", * - PLACED_X, " rows"
 }
-    !fill PLACED_MAX - PLACED, 0
 PLACED_Y    +placed_table 1
-    !fill PLACED_MAX - PLACED, 0
 PLACED_TYPE +placed_table 2
-    !fill PLACED_MAX - PLACED, 0
 PLACED_DIR  +placed_table 3
-    !fill PLACED_MAX - PLACED, 0
 TYPE_FRAME   +type_table 0
 TYPES       = * - TYPE_FRAME
 TYPE_COLOR_A +type_table 1
 TYPE_COLOR_B +type_table 2
 TYPE_SPEED   +type_table 3
-TYPE_LEAVE   +type_table 4
-TYPE_ROUTINE_LO +type_table 5
-TYPE_ROUTINE_HI +type_table 6
+TYPE_ROUTINE_LO +type_table 4
+TYPE_ROUTINE_HI +type_table 5
     !if PLACED > PLACED_MAX {
         !error PLACED, " actors are placed, the table holds ", PLACED_MAX
     }
@@ -176,14 +165,7 @@ TYPE_ROUTINE_HI +type_table 6
 ;-------------------------------------------------------------------------------
 
 !macro init_actors {
-    ; nobody but the hero; the order's tail past ACTIVE is the free slots
-    ldx #ACTORS-1
--
-    txa
-    sta ACTOR_ORDER, x
-    dex
-    bpl -
-    +set 1, ACTIVE
+    jsr build_ground
     +set HERO_X_INIT >> 1, ACTOR_X
     +set (HERO_X_INIT & 1) << 7, ACTOR_X_ODD
     +set HERO_Y_INIT, ACTOR_Y
@@ -194,11 +176,6 @@ TYPE_ROUTINE_HI +type_table 6
     +set >act_walk, ACTOR_ROUTINE_HI
 
     lda #0
-    ldx #PLACED_MAX-1
--
-    sta PLACED_STATE, x
-    dex
-    bpl -
     ldx #2*SPRITE_SLOTS-1
 -
     sta CLIP_FRAME, x       ; no sprite has frame 0
@@ -288,9 +265,7 @@ TYPE_ROUTINE_HI +type_table 6
 
 !macro main_loop {
 MAIN
-!if PLACED != 0 {
-    +spawn_all_near
-}
+    +load_actors
 MAIN_LOOP
     lda FRAME_READY
     bne MAIN_LOOP           ; last_irq has not taken the last one yet
@@ -318,22 +293,36 @@ MAIN_LOOP
     eor #%00001111          ; active low
     and #%00001111
     sta ACTOR_DIR           ; actor 0 is the hero
-    ldx #0
-    jsr check_ground
-!ifndef SCRIPTED_STICK {
-    sta ACTOR_DIR
-}
 
 ; ---- move --------------------------------------------------------------------
+    +set_near
     lda FRAME_BIT
     asl
     adc #0                  ; round and round
     sta FRAME_BIT
+    +set GROUND_LOOKS, ground_looks
 
-    ldy ACTIVE
+    ldy ALIVE
+    bne .skip               ; always, the hero is
+
+.all_moved
+    jmp .moved
+
+; At the area's edge and at a wall or water an actor turns round; the hero's direction is the stick's again on the next
+; frame.
+.turn_y
+    lda ACTOR_DIR, x
+    eor #DIR_U + DIR_D
+    sta ACTOR_DIR, x
+    jmp .x_axis
+
+.skip
     dey
-.actor
+    bmi .all_moved
     ldx ACTOR_ORDER, y      ; y stays the position in the order throughout
+    beq .awake              ; the hero always is
+    +bfar_x ACTOR_X, ACTOR_Y, .skip
+.awake
     lda ACTOR_ROUTINE_HI, x
     beq .steered            ; act_walk
     sta .routine+1
@@ -347,31 +336,65 @@ MAIN_LOOP
 .steered
     lda ACTOR_SPEED, x
     and FRAME_BIT
-    beq .next_actor
+    beq .skip
     lda ACTOR_DIR, x
-    beq .next_actor
+    beq .skip
+    ; An axis at a time, y first and x from where that led to, so an actor going diagonally slides along a wall.
+    ; Ground is only looked up when the foot box is flush with the chars and the step takes it into new ones.
     lsr                     ; DIR_U
     bcc .not_up
     lda ACTOR_Y, x
     cmp #ACTOR_Y_FIRST
     beq .turn_y
+    and #FOOT_SIZE-1
+    cmp #FOOT_Y_FLUSH
+    bne .step_up
+    lda ACTOR_Y, x
+    lsr
+    lsr
+    clc
+    adc #FOOT_ROW - 1       ; the char row above the box
+    jsr row_ahead
+    bmi .x_axis
+    bne .turn_y
+.step_up
     dec ACTOR_Y, x
 .not_up
     lda ACTOR_DIR, x
     and #DIR_D
-    beq .not_down
+    beq .x_axis
     lda ACTOR_Y, x
     cmp #ACTOR_Y_LIMIT
     beq .turn_y
+    and #FOOT_SIZE-1
+    cmp #FOOT_Y_FLUSH
+    bne .step_down
+    lda ACTOR_Y, x
+    lsr
+    lsr
+    clc
+    adc #FOOT_ROW + 1       ; the one below it
+    jsr row_ahead
+    bmi .x_axis
+    beq .step_down
+    jmp .turn_y
+.step_down
     inc ACTOR_Y, x
-.not_down
 .x_axis
     lda ACTOR_DIR, x
     and #DIR_L
     beq .not_left
+    lda ACTOR_X_ODD, x
+    bne .step_left
     lda ACTOR_X, x
-    ora ACTOR_X_ODD, x
     beq .turn_x
+    lsr
+    bcs .step_left
+    adc #FOOT_COL - 1       ; the char column left of the box; carry is clear
+    jsr col_ahead
+    bmi .next_actor
+    bne .turn_x
+.step_left
     lda ACTOR_X_ODD, x
     eor #$80
     sta ACTOR_X_ODD, x
@@ -382,27 +405,26 @@ MAIN_LOOP
     lda ACTOR_DIR, x
     and #DIR_R
     beq .next_actor
+    lda ACTOR_X_ODD, x
+    bne .step_right
     lda ACTOR_X, x
     cmp #ACTOR_X_LIMIT
     beq .turn_x
+    lsr
+    bcs .step_right
+    adc #FOOT_COL + 1       ; ... and right of it; carry is clear
+    jsr col_ahead
+    bmi .next_actor
+    bne .turn_x
+.step_right
     lda ACTOR_X_ODD, x
     eor #$80
     sta ACTOR_X_ODD, x
     bmi .next_actor
     inc ACTOR_X, x
 .next_actor
-    dey
-    bmi +
-    jmp .actor
-+
-    jmp .moved
+    jmp .skip
 
-; At the area's edge an actor turns round; the hero's direction is the stick's again on the next frame.
-.turn_y
-    lda ACTOR_DIR, x
-    eor #DIR_U + DIR_D
-    sta ACTOR_DIR, x
-    jmp .x_axis
 .turn_x
     lda ACTOR_DIR, x
     eor #DIR_L + DIR_R
@@ -469,10 +491,6 @@ MAIN_LOOP
     +camera_step DIR_D
 .y_done
 
-!if PLACED != 0 {
-    +spawn_actors
-}
-
     ; the sprites' flicker phase counts frames of the game, so it stands still when the game does
     inc SPRITE_PHASE
 
@@ -490,9 +508,6 @@ actors_frozen
 +stick_diagonals_table
 }
 
-!if PLACED != 0 {
-+spawn_actor_routine
-}
 +actor_routines
 +ground_routines
 }
@@ -500,8 +515,8 @@ actors_frozen
 ;-------------------------------------------------------------------------------
 ;   The routines that steer the actors: act_<name> is what a type calls <name>, see assets/actors.types
 ;
-;   Called once a frame for every active actor of the type, x = the actor.  It sets ACTOR_DIR, and the main loop moves
-;   the actor that way at its speed and turns it round at the area's edge.
+;   Called once a frame for every actor of the type that is awake, x = the actor.  It sets ACTOR_DIR, and the main loop moves
+;   the actor that way at its speed and turns it round at the area's edge and at walls and water.
 ;   Has to keep x; a and y are free.  The two rules at the top of this file apply.
 ;-------------------------------------------------------------------------------
 
@@ -532,19 +547,13 @@ act_patrol !zone {
 }
 
 ;-------------------------------------------------------------------------------
-;   +spawn_actors: placed actors become active near the camera, active ones far from it are dropped
+;   +set_near: who is awake
 ;
-;   Near is the picture and NEAR_MARGIN units around it.  An actor appears in the margin only, where nobody sees it: one
-;   whose place is in the picture, because it was dropped after walking away from there, waits until the place is out of
-;   sight again.  The camera takes NEAR_MARGIN frames to cross the margin, so within that time every placed actor has to
-;   be looked at once, SPAWN_SCAN a frame; at most one is spawned in a frame, which ends that frame's scan, so there has
-;   to be some time to spare.
-;   With all slots taken nobody is spawned, and who is in the picture by the time there is room does not appear until
-;   their place is in the margin again.
+;   Near is the picture and NEAR_MARGIN units around it.  An actor outside of that is not moved, which saves its time and
+;   leaves it about where the hero met it.  It is awake before it can be seen, so nobody ever sees one asleep.
 ;-------------------------------------------------------------------------------
 
 NEAR_MARGIN = 16
-SPAWN_SCAN  = (PLACED + NEAR_MARGIN/2 - 1) / (NEAR_MARGIN/2)      ; once round in half the margin
 
 ; NEAR_*: what is near, the first row and column inside and the first outside.  Kept inside the area, because these are
 ; plain compares: unlike the picture, the margin is large enough to wrap round to the other side modulo 256.
@@ -595,163 +604,45 @@ SPAWN_SCAN  = (PLACED + NEAR_MARGIN/2 - 1) / (NEAR_MARGIN/2)      ; once round i
     bcs .far
 }
 
-; the first frame starts with everything near, seen or not
-!macro spawn_all_near {
-    +set_near
-    ldx #PLACED-1
-.placed
-    +bfar_x PLACED_X, PLACED_Y, .next
-    stx .index
-    jsr spawn_actor
-.index = *+1
-    ldx #0
-.next
-    dex
-    bpl .placed
-}
-
-!macro spawn_actors {
-    +set_near
-
-    ; ---- drop: one active actor a frame has its turn -----------------------------
-    ldy .drop_next
-    iny
-    cpy ACTIVE
-    bcc +
-    ldy #0
-+
-    sty .drop_next
-    ldx ACTOR_ORDER, y
-    beq .dropped            ; not the hero
-    +bfar_x ACTOR_X, ACTOR_Y, .drop
-    jmp .dropped
-.drop
-    ; out of the order, and to the front of the free slots behind it
-    stx .slot
-    dec ACTIVE
+; everybody at their place, on entering the area
+!macro load_actors {
+    ldx #PLACED
+    stx ALIVE
+    inc ALIVE               ; and the hero
 -
-    cpy ACTIVE
-    beq +
-    ldx ACTOR_ORDER+1, y
-    stx ACTOR_ORDER, y
-    iny
-    bne -                   ; always
-+
-.slot = *+1
-    ldx #0
-    stx ACTOR_ORDER, y
-    ldy ACTOR_PLACED, x
-    lda PLACED_TYPE, y
-    and #$7f
-    tay
-    lda TYPE_LEAVE, y
-    ldy ACTOR_PLACED, x
-    lsr                     ; carry: LEAVE_RESUME; a: 1 for LEAVE_GONE, which stays taken as if it were active, or 0
-    sta PLACED_STATE, y
-    bcc .dropped
-    ; its place moves to where it is, which is not near, so it comes back like any other
-    lda ACTOR_X, x
-    sta PLACED_X, y
-    lda ACTOR_Y, x
-    sta PLACED_Y, y
-    lda ACTOR_DIR, x
-    sta PLACED_DIR, y
-    lda PLACED_TYPE, y
-    and #$7f
-    ora ACTOR_X_ODD, x
-    sta PLACED_TYPE, y
-.dropped
-
-    ; ---- spawn ---------------------------------------------------------------------
-    lda ACTIVE
-    cmp #ACTORS
-    bcs .done               ; no room, so the scan waits
-    lda CAMERA_Y
-    adc #<SEEN_TOP          ; the carry is clear
-    sta .first_row
-    lda CAMERA_X
-    lsr
-    sec
-    sbc #SEEN_LEFT
-    sta .first_col
-    ldy #SPAWN_SCAN
-    ldx .spawn_next
-.placed
+    txa                     ; in any order, the first sort puts that right
+    sta ACTOR_ORDER, x
     dex
-    bpl +
+    bpl -
+!if PLACED != 0 {
     ldx #PLACED-1
-+
-    lda PLACED_STATE, x
-    bne .next
-    +bfar_x PLACED_X, PLACED_Y, .next
-    sec                     ; a = PLACED_X
-.first_col = *+1
-    sbc #0
-    cmp #SEEN_COLS
-    bcs .spawn
-    lda PLACED_Y, x
-    sec
-.first_row = *+1
-    sbc #0
-    cmp #SEEN_ROWS
-    bcs .spawn
-.next
-    dey
-    bne .placed
-    stx .spawn_next
-    jmp .done
-.spawn
-    stx .spawn_next
-    jsr spawn_actor
-    jmp .done
-
-.drop_next
-    !by 0                   ; position in the order
-.spawn_next
-    !by 0                   ; the placed actor looked at last
-.done
-}
-
-; x = the placed actor to make active, if a slot is free; uses all registers
-!macro spawn_actor_routine {
-spawn_actor !zone {
-    ldy ACTIVE
-    cpy #ACTORS
-    bcc .free
-    rts
-.free
-    inc ACTIVE
-    lda ACTOR_ORDER, y      ; a free slot, already at the end of the order: the sort takes it from there
-    tay
-    txa
-    sta ACTOR_PLACED, y
-    lda #1
-    sta PLACED_STATE, x
+.placed
     lda PLACED_X, x
-    sta ACTOR_X, y
+    sta ACTOR_X+1, x        ; the hero is not in the table
     lda PLACED_Y, x
-    sta ACTOR_Y, y
+    sta ACTOR_Y+1, x
     lda PLACED_DIR, x
-    sta ACTOR_DIR, y
+    sta ACTOR_DIR+1, x
     lda PLACED_TYPE, x
     and #$80
-    sta ACTOR_X_ODD, y
+    sta ACTOR_X_ODD+1, x
     lda PLACED_TYPE, x
     and #$7f
-    tax
-    lda TYPE_FRAME, x
-    sta ACTOR_FRAME, y
-    lda TYPE_COLOR_A, x
-    sta ACTOR_COLOR_A, y
-    lda TYPE_COLOR_B, x
-    sta ACTOR_COLOR_B, y
-    lda TYPE_SPEED, x
-    sta ACTOR_SPEED, y
-    lda TYPE_ROUTINE_LO, x
-    sta ACTOR_ROUTINE_LO, y
-    lda TYPE_ROUTINE_HI, x
-    sta ACTOR_ROUTINE_HI, y
-    rts
+    tay
+    lda TYPE_FRAME, y
+    sta ACTOR_FRAME+1, x
+    lda TYPE_COLOR_A, y
+    sta ACTOR_COLOR_A+1, x
+    lda TYPE_COLOR_B, y
+    sta ACTOR_COLOR_B+1, x
+    lda TYPE_SPEED, y
+    sta ACTOR_SPEED+1, x
+    lda TYPE_ROUTINE_LO, y
+    sta ACTOR_ROUTINE_LO+1, x
+    lda TYPE_ROUTINE_HI, y
+    sta ACTOR_ROUTINE_HI+1, x
+    dex
+    bpl .placed
 }
 }
 
@@ -764,7 +655,7 @@ spawn_actor !zone {
 
 !macro sort_actors {
     ldy #1
-    cpy ACTIVE
+    cpy ALIVE
     beq .done               ; the hero is alone
 .sort
     ldx ACTOR_ORDER, y      ; ldx and stx have a zp,y form, lda and sta do not
@@ -774,7 +665,7 @@ spawn_actor !zone {
     bcc .insert
 .sorted
     iny
-    cpy ACTIVE
+    cpy ALIVE
     bne .sort
     beq .done               ; always
 
@@ -860,7 +751,7 @@ spawn_actor !zone {
     ldy #0
 .next_actor
     iny
-    cpy ACTIVE
+    cpy ALIVE
     bne .actor
 
     ; ---- the first ones may stick out at the top: those start at the edge ----------
@@ -1199,189 +1090,246 @@ draw_clip_frame
 }
 
 ;-------------------------------------------------------------------------------
-;   check_ground: which way can an actor go?
+;   the ground: where actors can go
 ;
-;   x = the actor, kept.  Returns in a what is left of its ACTOR_DIR when it stops at walls, water and the area's top and
-;   bottom; the left and right edge are the main loop's.  Something that hurts does not stop anybody.
-;
-;   The foot box is one char large and moves by a quarter of it, so it only comes to new chars when it is flush with the
-;   grid, and then its next step takes it into the one or two chars on that side.  In between there is nothing to test.
-;   An actor that is in a wall already can therefore move until the next char, and out of the wall if that is free.
-;   The axes are taken one after the other, y first and x from where y led to, like the main loop moves: an actor going
-;   diagonally slides along a wall, and cannot slip through between two chars that touch at a corner.
+;   GROUND_MAP has a byte for every char of the area, which build_ground makes out of the map and TILE_GROUND.
+;   Its bits are GROUND_ONE, this char stops actors, GROUND_RIGHT, this one or the one right of it does, and GROUND_BELOW,
+;   this one or the one below.  The foot box is one char large, so whatever side it moves to it comes to one new char or
+;   to two next to each other, and either is one look at the map.
 ;-------------------------------------------------------------------------------
 
+GROUND_ONE   = %0001
+GROUND_RIGHT = %0010
+GROUND_BELOW = %0100
+GROUND_COLS  = AREA_COLS*TILE_COLS
+GROUND_ROWS  = AREA_ROWS*TILE_ROWS
+!ifndef GROUND_LOOKS {              ; -D-overridable so it can be swept
+GROUND_LOOKS = 6                    ; in one frame, see ground_looks
+}
+!if GROUND_MAP + GROUND_COLS*GROUND_ROWS > GROUND_MAP_END {
+    !error "GROUND_MAP runs past GROUND_MAP_END"
+}
+
 !macro ground_routines {
-check_ground !zone {
-    lda #0
-    sta .go
-    lda ACTOR_Y, x
-    sta .y
-    lda ACTOR_DIR, x
-    lsr                     ; DIR_U
-    bcc .not_up
-    lda .y
-    cmp #ACTOR_Y_FIRST
-    beq .x_axis
-    clc
-    adc #FOOT_Y
-    lsr
-    bcs .up
-    lsr
-    bcs .up
-    sec
-    sbc #1                  ; the char row above the box
-    jsr .row_blocked
-    bne .x_axis
-.up
-    dec .y
-    lda #DIR_U
-    sta .go
-    bne .x_axis             ; always
-.not_up
-    lsr                     ; DIR_D
-    bcc .x_axis
-    lda .y
-    cmp #ACTOR_Y_LIMIT
-    bcs .x_axis
-    adc #FOOT_Y + FOOT_SIZE ; carry is clear
-    lsr
-    bcs .down
-    lsr
-    bcs .down
-    jsr .row_blocked        ; the one below it
-    bne .x_axis
-.down
-    inc .y
-    lda #DIR_D
-    sta .go
+; How many times the actors may look at the map in one frame, both axes of all of them together.  Who comes too late
+; stands still for a frame.  Somebody who got their look does not need another for FOOT_SIZE steps, so everybody's turn
+; comes.  The hero does not have to ask.
+ground_looks !by 0
 
-.x_axis
-    lda ACTOR_DIR, x
-    and #DIR_L              ; it wins over DIR_R, as in the main loop
-    bne +
-    lda ACTOR_DIR, x
-    and #DIR_R
-    beq .done
-+
-    sta .side
-    lda ACTOR_X_ODD, x
-    bne .sideways
-    lda ACTOR_X, x
-    lsr
-    bcs .sideways
-    adc #FOOT_X/FOOT_SIZE - 1       ; the char column left of the box; carry is clear
-    ldy .side
-    cpy #DIR_L
+; row_ahead, col_ahead: x = the actor, kept like y.  Is there something in the way in char row/column a, next to a box
+; that is flush with it?  Returns 0 = no, positive = yes, negative = ask again next frame, with the flags set for it.
+; An actor that stands in a wall or in water already is not stopped, so that it gets out.
+!macro ground_look {
+    cpx #0
     beq +
-    clc
-    adc #2                          ; ... and right of it
+    dec ground_looks
+    bmi ground_wait
 +
-    jsr .col_blocked
-    bne .done
-.sideways
-    lda .go
-    ora .side
-    rts
-.done
-    lda .go
+}
+!macro ground_row_y .offset {
+    lda ground_row_lo + .offset, y
+    sta GROUND_ROW
+    lda ground_row_hi + .offset, y
+    sta GROUND_ROW+1
+}
+
+ground_wait
+    lda #$ff
     rts
 
-; Does something in char row a stop the box, in the columns it covers?  ne if so.  Keeps x.
-.row_blocked
-    stx .actor
-    sta .row
+row_ahead !zone {
+    +ground_look
+    sty .order
+    tay
+    +ground_row_y 0
     lda ACTOR_X, x
     lsr
-    tay
-    !for .i, 1, FOOT_X/FOOT_SIZE { iny }
-    bcs .two_cols
+    tay                     ; the box's left column, less FOOT_COL
+    bcs .two
     lda ACTOR_X_ODD, x
-    bne .two_cols
-    ldx .row                ; flush with the grid
-    jmp .last_col
-.two_cols
-    ldx .row
-    jsr ground_blocked
-    bne .answer
-    ldy ground_col
-    iny
-.last_col
-    jsr ground_blocked
-.answer
-    ldx .actor
-    tay                     ; for the flag
-    rts
-
-; ... in char column a, in the rows it covers at .y
-.col_blocked
-    stx .actor
-    tay
-    lda .y
-    clc
-    adc #FOOT_Y
-    sta .row
-    lsr
-    lsr
-    tax
-    jsr ground_blocked
-    bne .answer
-    lda .row
-    and #FOOT_SIZE-1
-    beq .answer             ; flush with the grid
-    inx
-    ldy ground_col
-    jsr ground_blocked
-    jmp .answer
-
-.actor !by 0
-.go    !by 0                ; the directions that are free
-.side  !by 0                ; DIR_L or DIR_R
-.y     !by 0                ; where the y axis leads to
-.row   !by 0
-}
-
-; Does the char at char row x, char column y of the area stop an actor?  ne if so.  Keeps x, and y in ground_col.
-!if TILE_ROWS != 2 or TILE_COLS != 3 or GROUND_HURTS != $80 {
-    !error "ground_blocked is made for tiles of 3 x 2 chars, and for GROUND_HURTS in bit 7"
-}
-ground_blocked !zone {
-    sty ground_col
-    lda ground_row_lo, x
-    sta GROUND_MAP
-    lda ground_row_hi, x
-    sta GROUND_MAP+1
-    txa
-    lsr                     ; the tile's upper or lower chars?
-    lda ground_col_bit, y
-    bcc +
-    asl
-    asl
-    asl
+    bne .two
+    lda #GROUND_ONE
+    bne +                   ; always
+.two
+    lda #GROUND_RIGHT
 +
-    sta .bit
-    lda ground_col_tile, y
+    sta .mask
+    !for .i, 1, FOOT_COL { iny }
+    and (GROUND_ROW), y
+    beq .free
+!ifdef SCRIPTED_STICK {
+    cpx #0
+    beq .free
+}
+    ; is it in something where it stands?
+    sty .col
+    lda ACTOR_Y, x
+    lsr
+    lsr
     tay
-    lda (GROUND_MAP), y
-    tay
-    lda TILE_GROUND, y
-    bmi .free               ; GROUND_HURTS
-.bit = *+1
+    +ground_row_y FOOT_ROW
+.col = *+1
+    ldy #0
+    lda (GROUND_ROW), y
+.mask = *+1
     and #0
+    bne .free
+    ldy .order
+    lda #1
     rts
 .free
+.order = *+1
+    ldy #0
     lda #0
     rts
 }
 
-ground_col !by 0
-; by char row and char column of the area
+col_ahead !zone {
+    +ground_look
+    sty .order
+    sta .col
+    lda ACTOR_Y, x
+    clc
+    adc #FOOT_Y
+    lsr
+    lsr
+    tay
+    +ground_row_y 0
+    lda ACTOR_Y, x
+    and #FOOT_SIZE-1
+    cmp #FOOT_Y_FLUSH
+    bne .two
+    lda #GROUND_ONE
+    bne +                   ; always
+.two
+    lda #GROUND_BELOW
++
+    sta .mask
+.col = *+1
+    ldy #0
+    and (GROUND_ROW), y
+    beq .free
+!ifdef SCRIPTED_STICK {
+    cpx #0
+    beq .free
+}
+    lda ACTOR_X, x
+    lsr
+    tay
+    !for .i, 1, FOOT_COL { iny }
+    lda (GROUND_ROW), y
+.mask = *+1
+    and #0
+    bne .free
+    ldy .order
+    lda #1
+    rts
+.free
+.order = *+1
+    ldy #0
+    lda #0
+    rts
+}
+
 ground_row_lo
-    !for .i, 0, AREA_ROWS*TILE_ROWS-1 { !by <(TILE_MAP + .i/TILE_ROWS*AREA_COLS) }
+    !for .i, 0, GROUND_ROWS-1 { !by <(GROUND_MAP + .i*GROUND_COLS) }
 ground_row_hi
-    !for .i, 0, AREA_ROWS*TILE_ROWS-1 { !by >(TILE_MAP + .i/TILE_ROWS*AREA_COLS) }
-ground_col_tile
-    !for .i, 0, AREA_COLS*TILE_COLS-1 { !by .i/TILE_COLS }
-ground_col_bit
-    !for .i, 0, AREA_COLS*TILE_COLS-1 { !by 1 << (.i%TILE_COLS) }
+    !for .i, 0, GROUND_ROWS-1 { !by >(GROUND_MAP + .i*GROUND_COLS) }
+
+; Makes GROUND_MAP, at start-up.  It takes about a third of a second.
+!if TILE_ROWS != 2 or TILE_COLS != 3 or GROUND_HURTS != $80 {
+    !error "build_ground is made for tiles of 3 x 2 chars, and for GROUND_HURTS in bit 7"
+}
+build_ground !zone {
+.UPPER = GROUND_ROW         ; the two char rows of the tile row
+.LOWER = GROUND_ROW+2
+    ; first only GROUND_ONE
+    +set16 GROUND_MAP, .UPPER
+    +set16 GROUND_MAP + GROUND_COLS, .LOWER
+    +set16 TILE_MAP, .map
+.tile_row
+    ldy #0
+.tile
+.map = *+1
+    ldx TILE_MAP
+    inc .map
+    bne +
+    inc .map+1
++
+    lda TILE_GROUND, x
+    bpl +
+    lda #0                  ; GROUND_HURTS stops nobody
++
+    sta .bits
+    !for .i, 1, TILE_COLS {
+        lda #0
+        lsr .bits
+        rol
+        sta (.UPPER), y
+        iny
+    }
+    !for .i, 1, TILE_COLS { dey }
+    !for .i, 1, TILE_COLS {
+        lda #0
+        lsr .bits
+        rol
+        sta (.LOWER), y
+        iny
+    }
+    cpy #GROUND_COLS
+    bne .tile
+    !for .i, 0, 1 {
+        lda .UPPER + 2*.i
+        clc
+        adc #TILE_ROWS*GROUND_COLS
+        sta .UPPER + 2*.i
+        bcc +
+        inc .UPPER + 2*.i + 1
++
+    }
+    lda .map+1
+    cmp #>(TILE_MAP + AREA_COLS*AREA_ROWS)
+    bne .tile_row
+
+    ; Then the neighbours, which still have nothing but GROUND_ONE because they come later.  The ones of the last column
+    ; and row are not in the area, and nobody asks for them: a box across two chars never starts there.
+    ldx #>GROUND_MAP
+    stx .here+1
+    stx .there+1
+    ldx #>(GROUND_MAP + GROUND_COLS)
+    stx .below+1
+    ldx #>(GROUND_MAP + 1)
+    stx .beside+1
+    ldx #0
+.char
+.here = *+1
+    lda GROUND_MAP, x
+    beq +
+    lda #GROUND_ONE + GROUND_RIGHT + GROUND_BELOW
+    bne .store              ; always
++
+.below = *+1
+    lda GROUND_MAP + GROUND_COLS, x
+    asl
+.beside = *+1
+    ora GROUND_MAP + 1, x
+    asl
+.store
+.there = *+1
+    sta GROUND_MAP, x
+    inx
+    bne .char
+    inc .here+1
+    inc .below+1
+    inc .beside+1
+    inc .there+1
+    lda .there+1
+    cmp #>(GROUND_MAP + GROUND_COLS*GROUND_ROWS)
+    bne .char
+    rts
+.bits !by 0
+}
+!if (GROUND_MAP | TILE_MAP | GROUND_COLS*GROUND_ROWS | AREA_COLS*AREA_ROWS) & $ff {
+    !error "build_ground counts whole pages"
+}
 }

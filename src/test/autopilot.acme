@@ -4,7 +4,7 @@
 ; Emits no bytes itself, so engine.acme can source it before anything that uses its macros.
 
 ; With either the hero walks through walls: the scripts are there to scroll, and where to must not depend on the area's art.
-; The main loop still asks check_ground, so that measuring it counts that.
+; It still looks at the ground, so that measuring the main loop counts that.
 !ifdef AUTOPILOT { SCRIPTED_STICK = 1 }
 !ifdef STICK_DIAGONALS { !ifndef AUTOPILOT { SCRIPTED_STICK = 1 } }
 

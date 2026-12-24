@@ -64,7 +64,7 @@ MAP_COLS, MAP_ROWS = ringcheck.MAP_COLS, ringcheck.MAP_ROWS
 # Where an actor can be, in units: ACTOR_X_LIMIT and ACTOR_Y_* in src/actors.acme, which refuses an export beyond them.
 ACTOR_UNIT = 2                      # pixels
 ACTOR_X_RANGE, ACTOR_Y_RANGE = (0, 372), (4, 245)
-ACTORS_MAX = 128                    # PLACED_MAX in src/lib/mem.acme
+ACTORS_MAX = 15                     # PLACED_MAX in src/lib/mem.acme
 # clockwise, "" standing still
 DIRECTIONS = {"": "0", "U": "DIR_U", "UR": "DIR_U + DIR_R", "R": "DIR_R", "DR": "DIR_D + DIR_R", "D": "DIR_D",
               "DL": "DIR_D + DIR_L", "L": "DIR_L", "UL": "DIR_U + DIR_L"}

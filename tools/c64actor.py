@@ -8,10 +8,6 @@ Types are one text file for all areas, assets/actors.types, edited by hand: a ro
   %10      the multicolour half's own colour, or - for the one the sprite was drawn with
   overlay  the overlay's colour, or -
   speed    1, 3/4, 1/2 or 1/4 of the hero's
-  leaving  what happens when the camera has left the actor behind:
-             restart  it starts over at its place
-             resume   it goes on where it was
-             gone     it does not come back
   routine  act_<routine> in src/actors.acme, which steers the actor; `walk` just goes on in its direction
 
 Areas name the types they use, so rows can be moved and inserted freely; only renaming one means renaming it in the
@@ -39,9 +35,8 @@ from c64area import ROOT, FormatError
 TYPES_PATH = os.path.join(ROOT, "assets", "actors.types")
 EXPORT = "types.acme"
 
-FIELDS = ("name", "sprite", "%10", "overlay", "speed", "leaving", "routine")
+FIELDS = ("name", "sprite", "%10", "overlay", "speed", "routine")
 SPEEDS = {"1": "SPEED_FULL", "3/4": "SPEED_3_4", "1/2": "SPEED_HALF", "1/4": "SPEED_QUARTER"}
-LEAVING = {"restart": "LEAVE_RESTART", "resume": "LEAVE_RESUME", "gone": "LEAVE_GONE"}
 TEST = "test"                               # the "set" of the engine's test patterns
 CLEAR = 255                                 # a transparent pixel in picture()
 
@@ -54,7 +49,6 @@ class ActorType:
     label: str                              # the prefix of the sprite's constants, None for a test pattern
     colors: tuple                           # %10 and overlay, None where the sprite's own is used
     speed: str
-    leaving: str
     routine: str
 
     def row(self):
@@ -62,7 +56,7 @@ class ActorType:
         frame = f"{self.label}_FRAME" if self.label else f"SPRITE_FRAMES_BASE + {2 * self.slot}"
         a, b = (gfx.COLOR_NAMES[c] if c is not None else f"{self.label}_COLOR_{half}"
                 for c, half in zip(self.colors, "AB"))
-        return (f"    +type .field, {frame}, {a}, {b}, {SPEEDS[self.speed]}, {LEAVING[self.leaving]}, "
+        return (f"    +type .field, {frame}, {a}, {b}, {SPEEDS[self.speed]}, "
                 f"act_{self.routine}")
 
     def picture(self, sets):
@@ -102,12 +96,12 @@ def load(sets, path=TYPES_PATH):
         where = f"{path}:{n}"
         if len(words) != len(FIELDS):
             raise FormatError(f"{where}: {len(words)} fields, a type has {len(FIELDS)}: {', '.join(FIELDS)}")
-        name, sprite, *colors, speed, leaving, routine = words
+        name, sprite, *colors, speed, routine = words
         if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
             raise FormatError(f"{where}: {name!r} is not a name of lower case letters, digits and _")
         if name in out:
             raise FormatError(f"{where}: there already is a type {name}")
-        for value, choices in ((speed, SPEEDS), (leaving, LEAVING), (routine, known)):
+        for value, choices in ((speed, SPEEDS), (routine, known)):
             if value not in choices:
                 raise FormatError(f"{where}: {value!r} is not one of {', '.join(choices)}")
         for c in colors:
@@ -129,7 +123,7 @@ def load(sets, path=TYPES_PATH):
             slot, label = slots[0], labels[sprite_set][slots[0]]
         else:
             raise FormatError(f"{where}: there is no sprite set {sprite_set!r}")
-        out[name] = ActorType(name, sprite_set, slot, label, colors, speed, leaving, routine)
+        out[name] = ActorType(name, sprite_set, slot, label, colors, speed, routine)
     if not out:
         raise FormatError(f"{path}: no types")
     return out
