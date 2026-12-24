@@ -1,6 +1,5 @@
 ; No !to here: every build names its output with -o, and a !to as well only earns an
-; "Output file name already chosen" warning.
-!sl "labels.l"          ; acme symbol list; the vice one is the Makefile's --vicelabels
+; "Output file name already chosen" warning.  The symbol lists are switches too, see the Makefile's LABEL_FLAGS.
 !convtab scr            ; for conversion to c64 screen codes
 
 !source "src/lib/mem.acme"

@@ -1,16 +1,9 @@
+/build/
 *.crt
-*.l
-*.obj
 *.prg
 config.default
-eapi
-efboot.bin
-labels.vice
 **/__pycache__
-regress
 regress-*
-budget
-difftest
 
 # No art from existing games, and nothing whose licence would bind the repo: tilesets are authored here or generated.
 # ripper/ is the retired private repo that held ripped sheets; it stays out even while it still exists on disk.

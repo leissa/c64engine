@@ -19,7 +19,7 @@
 
 set -e
 
-OUT=${1:-budget}
+OUT=${1:-build/budget}
 ACME_BIN=${ACME_BIN:-acme}
 X64SC=${X64SC:-x64sc}
 CYCLES=${CYCLES:-200}

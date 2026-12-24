@@ -35,7 +35,7 @@ vim config.default # edit
 make
 ```
 
-This produces `engine.crt`, ready to run in an emulator or to flash onto an EasyFlash 1/3 with the usual tools.
+This produces `build/engine.crt`, ready to run in an emulator or to flash onto an EasyFlash 1/3 with the usual tools.
 It shows up in the EasyFlash 3 menu as `Rasterfahndung`; override with `make CART_NAME="..."`.
 
 ## Running
@@ -300,7 +300,7 @@ Each tool explains itself at the top of its source, and the ones for the command
 ## Development
 
 ```bash
-make dev           # engine-dev.crt with -DDEVELOP=1 -DDEBUG=1: border timing bands, raster-overrun check
+make dev           # build/engine-dev.crt with -DDEVELOP=1 -DDEBUG=1: border timing bands, raster-overrun check
 make run-dev       # ... and run it
 make test          # what CI runs: assets match their export, the cartridge boots, make regress
 make check-assets  # only the first of these
@@ -312,14 +312,14 @@ make difftest      # rendering after long diagonal runs against another revision
 The development cartridge is built and booted exactly like the release one, so it exercises the boot stub too.
 `make dev DEV_FLAGS=-DDEVELOP=1` gives the raster-overrun check without the debug display.
 
-`engine.obj` is the same payload as a plain program: the BASIC starter at `$0801` is always assembled in, so
-`cp engine.obj x.prg` gives VICE something to autostart, which makes the cartridge and the bare payload a useful A/B
+`build/engine.obj` is the same payload as a plain program: the BASIC starter at `$0801` is always assembled in, so
+`cp build/engine.obj build/x.prg` gives VICE something to autostart, which makes the cartridge and the bare payload a useful A/B
 pair when the cartridge misbehaves.
 
 `make regress` can also diff rendering against a captured baseline:
 
 ```bash
-cp -r regress regress-before
+cp -r build/regress regress-before
 make regress REGRESS_REF=regress-before
 ```
 

@@ -36,8 +36,8 @@ jobs:
         run: |
           git worktree add ../base ${{ github.event.pull_request.base.sha }}
           cp config.default ../base/
-          make -C ../base regress
-          if ! make regress REGRESS_REF=../base/regress REGRESS_OUT=regress-pr; then
+          make -C ../base regress REGRESS_OUT=regress
+          if ! make regress REGRESS_REF=../base/regress REGRESS_OUT=build/regress-pr; then
             echo "::warning title=Rendering changed::make regress screenshots differ from the base branch, see the regress artifact"
             exit 1
           fi
@@ -45,15 +45,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: engine.crt
-          path: engine.crt
+          path: build/engine.crt
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: regress
           path: |
-            regress*/*.png
-            regress*/*.log
+            build/regress*/*.png
+            build/regress*/*.log
           if-no-files-found: ignore
 
   # The thorough ones, a few minutes each: the worst frame's raster line over all four diagonals (fails past the
@@ -90,7 +90,7 @@ jobs:
         with:
           name: budget
           path: |
-            budget/results.txt
-            budget/run*.log
-            difftest/*/*.png
+            build/budget/results.txt
+            build/budget/run*.log
+            build/difftest/*/*.png
           if-no-files-found: ignore

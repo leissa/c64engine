@@ -18,7 +18,7 @@
 set -e
 
 REF=${1:?usage: tools/difftest.sh <reference-dir-or-git-rev> [outdir]}
-OUT=${2:-difftest}
+OUT=${2:-build/difftest}
 ACME_BIN=${ACME_BIN:-acme}
 X64SC=${X64SC:-x64sc}
 FRAMES=${FRAMES:-"97 211 333 517 701 913 1129 1301 1531 1777 2003 2311 2593 2851 3109 3407 3803 4211 4603 5009"}

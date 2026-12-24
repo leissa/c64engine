@@ -22,15 +22,18 @@ budget or, against a saved reference, on any rendering change.
 
 ```bash
 cp config.default.template config.default   # then edit tool paths
-make                                        # -> engine.crt
-make run                                    # x64 +easyflashcrtwrite -cartcrt engine.crt
-make dev                                    # -> engine-dev.crt, with the debug switches
+make                                        # -> build/engine.crt
+make run                                    # x64 +easyflashcrtwrite -cartcrt build/engine.crt
+make dev                                    # -> build/engine-dev.crt, with the debug switches
 make run-dev                                # ... and run it
-make clean                                  # crt/obj/efboot/labels
-make distclean                              # also removes the fetched ./eapi
+make clean                                  # everything in build/ but the fetched EAPI
+make distclean                              # also removes the fetched build/eapi
 ```
 
-The first `make` fetches the EAPI sources into `./eapi` (git-ignored) and assembles them with the same `acme`;
+**Everything the build and the checks write goes into `build/`** (git-ignored, `BUILD` in the `Makefile`);
+build products are named without it below. The `.bin` files at the top of the tree are not build products but checked-in data.
+
+The first `make` fetches the EAPI sources into `build/eapi` and assembles them with the same `acme`;
 after that the build needs no network.
 Use `make Q=` to echo every command and to pass `-v` to `mkcart.py`.
 
@@ -47,7 +50,7 @@ The target is deliberately phony and rebuilds unconditionally, because make cann
 The engine object already _is_ a `.prg`: `+create_basic_starter` is unconditional, so a `-f cbm` build starts at `$0801`
 with a BASIC starter, and VICE autostarts `engine.obj` as it stands — verified, it comes up with the engine's black
 border.
-So the A/B comparison against the cartridge costs a `cp engine.obj x.prg` rather than a build target.
+So the A/B comparison against the cartridge costs a `cp build/engine.obj build/x.prg` rather than a build target.
 Dropping the `!to` also removes the "Output file name already chosen" warning that every `-DDEVELOP` build with `-o`
 used to print, including each of `make regress`'s eight.
 
@@ -740,8 +743,8 @@ How many actors can be active is `ACTORS` in `lib/mem.acme`, at most 24, and wha
 
 ```bash
 make test                                 # check-assets + cartboot + regress, ~10 s; what CI runs
-make regress                              # -> regress/, fails on any jam
-cp -r regress regress-before              # capture a baseline before a refactor
+make regress                              # -> build/regress/, fails on any jam
+cp -r build/regress regress-before        # capture a baseline before a refactor
 make regress REGRESS_REF=regress-before   # ... and diff rendering against it
 make budget                               # worst frame's raster line, all four diagonals; fails past 44
 make difftest DIFF_REF=HEAD               # rendering after long diagonal runs, against a revision or a tree
@@ -903,7 +906,7 @@ the slack between the VSP and the soft-scroll release, whose wait is 7 cycles sh
 jams once the stashed line reaches the limit.
 
 ```bash
-acme -DSYSTEM=64 -DDEVELOP=1 -DAGSP_LIMIT=76 -f cbm -o ap.prg src/engine.acme
+acme -DSYSTEM=64 -DDEVELOP=1 -DAGSP_LIMIT=76 -f cbm -o build/ap.prg src/engine.acme
 ```
 
 The lowest limit that passes is **75**, constant over a long vertical-scrolling run, as "always 25 raster lines" requires. It is now a
@@ -920,7 +923,7 @@ The skip path keeps the largest Y it ever skipped;
 skipped, plus one.
 
 ```bash
-acme -DSYSTEM=64 -DDEVELOP=1 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=240 -DSPRITE_DROP_LIMIT=43 -f cbm -o ap.prg src/engine.acme
+acme -DSYSTEM=64 -DDEVELOP=1 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=240 -DSPRITE_DROP_LIMIT=43 -f cbm -o build/ap.prg src/engine.acme
 ```
 
 With `-DSTICK_DIAGONALS` over 200M cycles the answer is that **no sprite is ever skipped**: a limit of 1 passes.
@@ -948,7 +951,7 @@ that 0 is still in the middle. The extremes are 4 sprites, for too late, and non
 not ready in time, so the highest n that does not jam is the time left in the worst frame:
 
 ```bash
-acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o ap.prg src/engine.acme
+acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o build/ap.prg src/engine.acme
 ```
 
 With 20 slots (`ACTORS`) and the 89 placed test actors that is 14 or 15, about 950 cycles, with a `CLIP_BUDGET` of 24;
@@ -1007,11 +1010,11 @@ measured from inside the program with a `jam`, not from images.
 are cheap to run and disagreeing pairs localise the fault immediately:
 
 ```bash
-acme -DSYSTEM=64 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n -f cbm -o ap.prg src/engine.acme  # the object is the .prg
-tools/mkcart.py --engine ap.prg --boot efboot.bin --eapi eapi/eapi-am29f040-14 \
-                --name Rasterfahndung --skip 0xc000:0xe400 -o ap.crt              # same payload, boxed
-x64   -warp -sounddev dummy +easyflashcrtwrite -limitcycles 22000000 -exitscreenshot a.png -cartcrt ap.crt
-x64sc -warp -sounddev dummy -autostartprgmode 1 -limitcycles 22000000 -exitscreenshot b.png -autostart ap.prg
+acme -DSYSTEM=64 -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n -f cbm -o build/ap.prg src/engine.acme  # the object is the .prg
+tools/mkcart.py --engine build/ap.prg --boot build/efboot.bin --eapi build/eapi/eapi-am29f040-14 \
+                --name Rasterfahndung --skip 0xc000:0xe400 -o build/ap.crt              # same payload, boxed
+x64   -warp -sounddev dummy +easyflashcrtwrite -limitcycles 22000000 -exitscreenshot a.png -cartcrt build/ap.crt
+x64sc -warp -sounddev dummy -autostartprgmode 1 -limitcycles 22000000 -exitscreenshot b.png -autostart build/ap.prg
 ```
 
 ## Debugging
@@ -1037,11 +1040,11 @@ Useful non-interactive runs (VICE writes a screenshot and exits on its own):
 
 ```bash
 x64sc -warp -sounddev dummy +easyflashcrtwrite -limitcycles 12000000 \
-      -exitscreenshot /tmp/out.png -cartcrt engine.crt
+      -exitscreenshot /tmp/out.png -cartcrt build/engine.crt
 ```
 
-Comparing that against the same run on the bare payload (`cp engine.obj x.prg`, then `-autostartprgmode 1
-+drive8truedrive -autostart x.prg`) isolates cartridge-boot bugs from engine bugs: the two should render the same frame
+Comparing that against the same run on the bare payload (`cp build/engine.obj build/x.prg`, then `-autostartprgmode 1
++drive8truedrive -autostart build/x.prg`) isolates cartridge-boot bugs from engine bugs: the two should render the same frame
 apart from sprite animation phase.
 
 ## The assembler's own manual — `/usr/share/doc/acme/`
@@ -1095,10 +1098,10 @@ What in there actually bears on this engine:
   each macro _call_ gets its own scope for `.local` symbols, and anonymous `+`/`-` labels work inside macros too.
   Macros may also be overloaded on parameter count, and `~param` passes by reference.
 - **Two label files, and only one of them is for VICE.**
-  `!sl "labels.l"` in `engine.acme` writes ACME source (`SYMBOL = $xxxx`), which is loadable back into another
+  The `--symbollist` switch (what `!sl` does from inside a source) writes `build/labels.l` as ACME source (`SYMBOL = $xxxx`), which is loadable back into another
   assembly with `!source` but means nothing to the emulator.
   VICE's monitor `ll` wants `al C:xxxx .name`, which only the `--vicelabels FILE` CLI switch emits;
-  the `Makefile` passes it as `$(VICE_LABELS)` on every `engine.acme` build, so `ll "labels.vice"` in the monitor
+  the `Makefile` passes both as `$(LABEL_FLAGS)` for `engine.obj` and `make dev`, so `ll "build/labels.vice"` in the monitor
   gets you symbols.
 - **`acme -v2` prints every segment's start, end and size**, and `-r FILE` writes a listing with the address and the
   emitted bytes next to each source line.
