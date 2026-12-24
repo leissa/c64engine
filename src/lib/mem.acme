@@ -98,6 +98,7 @@ ACTOR_X_ODD     = $a0; - $bf, the odd unit in bit 7
 ; The visible ones, while the main loop makes a display list out of them.
 SEEN_ACTOR      = $c0; - $d7
 SETUP_DONE      = $d8; when the multiplexer is done with a sprite, while the list is checked
+GROUND_MAP      = $d8; - $d9, a row of TILE_MAP while check_ground looks something up, long before both
 ; Pointers of +clip_sprites, which runs when SETUP_DONE is no longer needed.
 CLIP_SRC_A      = $d8; - $d9, the multicolour frame's rows
 CLIP_SRC_B      = $da; - $db, the overlay's

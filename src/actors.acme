@@ -88,6 +88,15 @@ HERO_X_INIT = CAMERA_X_INIT + HERO_X
 HERO_Y_INIT = CAMERA_Y_INIT + HERO_Y
 ACTOR_Y_FIRST = 0
 
+; What of an actor has to stand on free ground, in units from its position: a box of one char around its feet.
+; check_ground counts on its size, and on it being a whole number of chars from the left.
+FOOT_X    = 4
+FOOT_Y    = 7
+FOOT_SIZE = 8 / SCROLL_SPEED
+!if FOOT_SIZE != 4 or FOOT_X % FOOT_SIZE != 0 or ACTOR_Y_LIMIT + FOOT_Y + FOOT_SIZE > 256 {
+    !error "check_ground cannot do this foot box"
+}
+
 ; ---- tables ------------------------------------------------------------------
 ; directions, as bits of ACTOR_DIR; the stick's order
 DIR_U = %0001
@@ -309,6 +318,11 @@ MAIN_LOOP
     eor #%00001111          ; active low
     and #%00001111
     sta ACTOR_DIR           ; actor 0 is the hero
+    ldx #0
+    jsr check_ground
+!ifndef SCRIPTED_STICK {
+    sta ACTOR_DIR
+}
 
 ; ---- move --------------------------------------------------------------------
     lda FRAME_BIT
@@ -480,6 +494,7 @@ actors_frozen
 +spawn_actor_routine
 }
 +actor_routines
++ground_routines
 }
 
 ;-------------------------------------------------------------------------------
@@ -1181,4 +1196,192 @@ draw_clip_frame
     ldy #0
     rts
 .clip_done
+}
+
+;-------------------------------------------------------------------------------
+;   check_ground: which way can an actor go?
+;
+;   x = the actor, kept.  Returns in a what is left of its ACTOR_DIR when it stops at walls, water and the area's top and
+;   bottom; the left and right edge are the main loop's.  Something that hurts does not stop anybody.
+;
+;   The foot box is one char large and moves by a quarter of it, so it only comes to new chars when it is flush with the
+;   grid, and then its next step takes it into the one or two chars on that side.  In between there is nothing to test.
+;   An actor that is in a wall already can therefore move until the next char, and out of the wall if that is free.
+;   The axes are taken one after the other, y first and x from where y led to, like the main loop moves: an actor going
+;   diagonally slides along a wall, and cannot slip through between two chars that touch at a corner.
+;-------------------------------------------------------------------------------
+
+!macro ground_routines {
+check_ground !zone {
+    lda #0
+    sta .go
+    lda ACTOR_Y, x
+    sta .y
+    lda ACTOR_DIR, x
+    lsr                     ; DIR_U
+    bcc .not_up
+    lda .y
+    cmp #ACTOR_Y_FIRST
+    beq .x_axis
+    clc
+    adc #FOOT_Y
+    lsr
+    bcs .up
+    lsr
+    bcs .up
+    sec
+    sbc #1                  ; the char row above the box
+    jsr .row_blocked
+    bne .x_axis
+.up
+    dec .y
+    lda #DIR_U
+    sta .go
+    bne .x_axis             ; always
+.not_up
+    lsr                     ; DIR_D
+    bcc .x_axis
+    lda .y
+    cmp #ACTOR_Y_LIMIT
+    bcs .x_axis
+    adc #FOOT_Y + FOOT_SIZE ; carry is clear
+    lsr
+    bcs .down
+    lsr
+    bcs .down
+    jsr .row_blocked        ; the one below it
+    bne .x_axis
+.down
+    inc .y
+    lda #DIR_D
+    sta .go
+
+.x_axis
+    lda ACTOR_DIR, x
+    and #DIR_L              ; it wins over DIR_R, as in the main loop
+    bne +
+    lda ACTOR_DIR, x
+    and #DIR_R
+    beq .done
++
+    sta .side
+    lda ACTOR_X_ODD, x
+    bne .sideways
+    lda ACTOR_X, x
+    lsr
+    bcs .sideways
+    adc #FOOT_X/FOOT_SIZE - 1       ; the char column left of the box; carry is clear
+    ldy .side
+    cpy #DIR_L
+    beq +
+    clc
+    adc #2                          ; ... and right of it
++
+    jsr .col_blocked
+    bne .done
+.sideways
+    lda .go
+    ora .side
+    rts
+.done
+    lda .go
+    rts
+
+; Does something in char row a stop the box, in the columns it covers?  ne if so.  Keeps x.
+.row_blocked
+    stx .actor
+    sta .row
+    lda ACTOR_X, x
+    lsr
+    tay
+    !for .i, 1, FOOT_X/FOOT_SIZE { iny }
+    bcs .two_cols
+    lda ACTOR_X_ODD, x
+    bne .two_cols
+    ldx .row                ; flush with the grid
+    jmp .last_col
+.two_cols
+    ldx .row
+    jsr ground_blocked
+    bne .answer
+    ldy ground_col
+    iny
+.last_col
+    jsr ground_blocked
+.answer
+    ldx .actor
+    tay                     ; for the flag
+    rts
+
+; ... in char column a, in the rows it covers at .y
+.col_blocked
+    stx .actor
+    tay
+    lda .y
+    clc
+    adc #FOOT_Y
+    sta .row
+    lsr
+    lsr
+    tax
+    jsr ground_blocked
+    bne .answer
+    lda .row
+    and #FOOT_SIZE-1
+    beq .answer             ; flush with the grid
+    inx
+    ldy ground_col
+    jsr ground_blocked
+    jmp .answer
+
+.actor !by 0
+.go    !by 0                ; the directions that are free
+.side  !by 0                ; DIR_L or DIR_R
+.y     !by 0                ; where the y axis leads to
+.row   !by 0
+}
+
+; Does the char at char row x, char column y of the area stop an actor?  ne if so.  Keeps x, and y in ground_col.
+!if TILE_ROWS != 2 or TILE_COLS != 3 or GROUND_HURTS != $80 {
+    !error "ground_blocked is made for tiles of 3 x 2 chars, and for GROUND_HURTS in bit 7"
+}
+ground_blocked !zone {
+    sty ground_col
+    lda ground_row_lo, x
+    sta GROUND_MAP
+    lda ground_row_hi, x
+    sta GROUND_MAP+1
+    txa
+    lsr                     ; the tile's upper or lower chars?
+    lda ground_col_bit, y
+    bcc +
+    asl
+    asl
+    asl
++
+    sta .bit
+    lda ground_col_tile, y
+    tay
+    lda (GROUND_MAP), y
+    tay
+    lda TILE_GROUND, y
+    bmi .free               ; GROUND_HURTS
+.bit = *+1
+    and #0
+    rts
+.free
+    lda #0
+    rts
+}
+
+ground_col !by 0
+; by char row and char column of the area
+ground_row_lo
+    !for .i, 0, AREA_ROWS*TILE_ROWS-1 { !by <(TILE_MAP + .i/TILE_ROWS*AREA_COLS) }
+ground_row_hi
+    !for .i, 0, AREA_ROWS*TILE_ROWS-1 { !by >(TILE_MAP + .i/TILE_ROWS*AREA_COLS) }
+ground_col_tile
+    !for .i, 0, AREA_COLS*TILE_COLS-1 { !by .i/TILE_COLS }
+ground_col_bit
+    !for .i, 0, AREA_COLS*TILE_COLS-1 { !by 1 << (.i%TILE_COLS) }
 }

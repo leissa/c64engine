@@ -246,7 +246,15 @@ and the top two bits say what the marked chars are, `GROUND_WALL`, `GROUND_WATER
 One kind per tile is the price of the byte; marking per char is what lets a shoreline run through a tile.
 A free tile is 0, so test the char bits before the kind.
 `GROUND_KINDS` in `tools/c64area.py` is the same list; the `.tileset` spells it as two rows of `.`, `#`, `~`, `!`.
-**Nothing in the engine reads it yet**: actors still walk through everything.
+
+**`check_ground` in `actors.acme` is what reads it**: for an actor in x it returns what is left of its `ACTOR_DIR`.
+Walls and water stop alike, `GROUND_HURTS` stops nobody and does nothing yet.
+What it tests is `FOOT_*`, a box of one char at the feet, moving a quarter of a char a step, so there is only something to
+look up when the box is flush with the grid. y goes first and x from where y led to, which makes an actor slide along walls.
+**Only the hero asks it**; the others still walk through everything, because a call takes up to about 450 cycles and the main
+loop does not have that 20 times.
+**With `-DAUTOPILOT` or `-DSTICK_DIAGONALS` the hero ignores the answer** (`SCRIPTED_STICK`): the scripts have to scroll to the
+area's corners whatever stands there. So no `make` target sees a collision, only the time it takes.
 
 ### The camera — the whole area is visible, and nothing outside it
 
@@ -964,8 +972,8 @@ not ready in time, so the highest n that does not jam is the time left in the wo
 acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o build/ap.prg src/engine.acme
 ```
 
-With 20 slots (`ACTORS`) and the 89 placed test actors that is 14 or 15, about 950 cycles, with a `CLIP_BUDGET` of 24;
-28 leaves between 8 and 11. Before sprites were clipped it was 36. The slot count decides it as well: before there
+With 20 slots (`ACTORS`) and the 89 placed test actors that is 8, about 550 cycles, with a `CLIP_BUDGET` of 24.
+Before the hero's `check_ground` it was 14, and all the numbers below are from before that too: a `CLIP_BUDGET` of 28 left between 8 and 11. Before sprites were clipped it was 36. The slot count decides it as well: before there
 were routines to call, 24 slots left 11, 20 left 37, 16 between 45 and 50, and 12 more than 60.
 Before any of it the worst frame left the main loop about 6000 cycles, with the sort and the scheduling still in
 `last_irq`.

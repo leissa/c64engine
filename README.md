@@ -137,7 +137,7 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
 
   `ground.bin` is a single byte per tile and says where it is not free to walk: a bit for each of its six chars, and in
   the top two bits whether those are wall, water or something that hurts.
-  The engine does not use it yet.
+  Walls and water stop the hero, the other actors do not look at it yet, and nothing hurts so far.
 
   Color `%00` (the shared background color) is `AREA_BACKGROUND` in `area.acme`, which the export writes from the tileset; green for the demo area.
   It wants to be the color the area is mostly made of, because that leaves each cell's three own colors for detail.

@@ -3,6 +3,11 @@
 ; -DAUTOPILOT is given, and engine.acme places +autopilot_table at AUTOPILOT_TBL.
 ; Emits no bytes itself, so engine.acme can source it before anything that uses its macros.
 
+; With either the hero walks through walls: the scripts are there to scroll, and where to must not depend on the area's art.
+; The main loop still asks check_ground, so that measuring it counts that.
+!ifdef AUTOPILOT { SCRIPTED_STICK = 1 }
+!ifdef STICK_DIAGONALS { !ifndef AUTOPILOT { SCRIPTED_STICK = 1 } }
+
 ; -DAUTOPILOT=1 -DAUTOPILOT_FRAMES=n replaces the stick with a scripted one for n frames and then freezes the main loop:
 ; no actor and no scroll moves any more, only the display lists still go out.
 ; The screen goes static, which is what makes a headless VICE run reproducible -- an exit screenshot taken while the
