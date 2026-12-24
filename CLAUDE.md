@@ -403,15 +403,16 @@ Slow actors do not move every frame: `ACTOR_SPEED` is a pattern of 8 frames.
 
 **An area has the hero and up to 15 others**, `PLACED_MAX` = `ACTORS`-1, villagers included. Actor 0 is the hero, actor _n_ is
 row _n_-1 of the area's table, and `+load_actors` fills the tables from it at start-up; there is no spawning after that.
-**Who is further than `NEAR_MARGIN` from the picture sleeps**: the main loop does not move it, so it goes on from there
-when the camera is back. `ALIVE` counts the actors in `ACTOR_ORDER`; nobody can die yet.
+**All of them move all the time**, wherever the camera is. Letting those far away sleep was tried: it saved 800 of 1650 cycles on
+average and nothing in the worst frame, where everybody is near.
+`ALIVE` counts the actors in `ACTOR_ORDER`; nobody can die yet.
 
 **The types are `assets/actors.types`**, a text table for all areas, edited by hand; `tools/c64actor.py` describes its
 columns and exports it as `types.acme`. Areas name types, so rows can move; the engine's numbers are the row's.
 **Where actors stand is part of the area** and edited in Tatort (`A`), whose Ctrl+E writes `placed.acme` and
 `types.acme`. Tatort reads the types at start-up and draws the test patterns, which only the engine has, as boxes.
 
-**A type's routine is `act_<name>` in `actors.acme`**, called once a frame for each actor awake to set `ACTOR_DIR`; the
+**A type's routine is `act_<name>` in `actors.acme`**, called once a frame for each actor to set `ACTOR_DIR`; the
 main loop does the moving and turns it round at the edges, walls and water. `act_walk` is 0: no routine, and no call. A new one needs only
 the label and a row using it, the tools find it by the label.
 
@@ -976,9 +977,9 @@ acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o build/ap.prg src
 ```
 
 **Run it for 800M cycles**, about 40,000 frames: the worst frames are rare. With 18 slots 200M cycles read 11 and 400M read 1.
-With the `demo` area's 15 actors, a `CLIP_BUDGET` of 24 and 800M cycles it is between 64 and 72, more than 4000 cycles.
-What decides it is how many actors are awake and in the picture, so it depends on the area: with all 16 slots taken by actors
-near the camera, which 89 placed ones could do before there was a fixed number, it was 12, about 780 cycles.
+With the `demo` area's 15 actors, a `CLIP_BUDGET` of 24 and 800M cycles it is between 60 and 64, about 3900 cycles.
+What decides it is how many actors are in the picture, so it depends on the area: with 16
+actors always near the camera it was 12, about 780 cycles.
 Nothing has to fit the rare worst frame: a late one only skips a game step. It matters when frames are late regularly.
 Before any of it the worst frame left the main loop about 6000 cycles, with the sort and the scheduling still in
 `last_irq`.

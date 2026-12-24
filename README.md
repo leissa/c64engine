@@ -73,7 +73,7 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
   The game logic knows **actors**, which live at a position in the area and do not care about the camera; the joystick
   moves the first one, which the camera follows.
   An area has up to 15 others placed in it.
-  Those far from the camera sleep, and go on where they were when it comes back.
+  They move all the time, seen or not.
   See [Actor types](#actor-types) for how to define them and [Tatort](#tatort-tilesets-areas-and-actors) for how to place
   them.
   Their code runs in the main loop, outside the interrupts, and turns the visible ones into sprites every frame.
@@ -261,7 +261,7 @@ ghost      hero.1   WHITE   LIGHT_BLUE  3/4    patrol
   `walk` goes straight on and turns round at walls, water and the area's edge; `patrol` walks in a square.
 
 A new routine is a label `act_<name>` in `src/actors.acme`, next to `act_patrol`.
-It is called once a frame for every actor of the type that is near the camera, with the actor in `x`, and sets `ACTOR_DIR`; the main loop
+It is called once a frame for every actor of the type, with the actor in `x`, and sets `ACTOR_DIR`; the main loop
 does the moving.
 
 ### Phantombild: sprites

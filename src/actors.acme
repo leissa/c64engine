@@ -8,7 +8,7 @@
 ;
 ; Actor 0 is the hero, actor n is row n-1 of the area's table, up to ACTORS-1 of them.  +load_actors makes them out of
 ; the table when the area is entered, and each keeps its number until then.
-; Who is far from the camera sleeps: it stays where it is, and goes on when the camera is back.  See +set_near.
+; All of them move all the time, wherever the camera is.
 ;
 ; Neither that table nor the types' is written here: types.acme is the export of assets/actors.types (tools/c64actor.py), placed.acme that
 ; of the area (tools/tatort.py).
@@ -295,7 +295,6 @@ MAIN_LOOP
     sta ACTOR_DIR           ; actor 0 is the hero
 
 ; ---- move --------------------------------------------------------------------
-    +set_near
     lda FRAME_BIT
     asl
     adc #0                  ; round and round
@@ -320,9 +319,6 @@ MAIN_LOOP
     dey
     bmi .all_moved
     ldx ACTOR_ORDER, y      ; y stays the position in the order throughout
-    beq .awake              ; the hero always is
-    +bfar_x ACTOR_X, ACTOR_Y, .skip
-.awake
     lda ACTOR_ROUTINE_HI, x
     beq .steered            ; act_walk
     sta .routine+1
@@ -376,8 +372,7 @@ MAIN_LOOP
     adc #FOOT_ROW + 1       ; the one below it
     jsr row_ahead
     bmi .x_axis
-    beq .step_down
-    jmp .turn_y
+    bne .turn_y
 .step_down
     inc ACTOR_Y, x
 .x_axis
@@ -515,7 +510,7 @@ actors_frozen
 ;-------------------------------------------------------------------------------
 ;   The routines that steer the actors: act_<name> is what a type calls <name>, see assets/actors.types
 ;
-;   Called once a frame for every actor of the type that is awake, x = the actor.  It sets ACTOR_DIR, and the main loop moves
+;   Called once a frame for every actor of the type, x = the actor.  It sets ACTOR_DIR, and the main loop moves
 ;   the actor that way at its speed and turns it round at the area's edge and at walls and water.
 ;   Has to keep x; a and y are free.  The two rules at the top of this file apply.
 ;-------------------------------------------------------------------------------
@@ -547,64 +542,9 @@ act_patrol !zone {
 }
 
 ;-------------------------------------------------------------------------------
-;   +set_near: who is awake
-;
-;   Near is the picture and NEAR_MARGIN units around it.  An actor outside of that is not moved, which saves its time and
-;   leaves it about where the hero met it.  It is awake before it can be seen, so nobody ever sees one asleep.
+;   +load_actors: everybody at their place, on entering the area
 ;-------------------------------------------------------------------------------
 
-NEAR_MARGIN = 16
-
-; NEAR_*: what is near, the first row and column inside and the first outside.  Kept inside the area, because these are
-; plain compares: unlike the picture, the margin is large enough to wrap round to the other side modulo 256.
-!macro set_near {
-    lda CAMERA_Y
-    sec
-    sbc #NEAR_MARGIN - SEEN_TOP
-    bcs +
-    lda #0
-+
-    sta NEAR_TOP
-    lda CAMERA_Y
-    clc
-    adc #SEEN_TOP + SEEN_ROWS + NEAR_MARGIN
-    bcc +
-    lda #255
-+
-    sta NEAR_BOTTOM
-    lda CAMERA_X
-    lsr
-    tax
-    sec
-    sbc #SEEN_LEFT + NEAR_MARGIN/2
-    bcs +
-    lda #0
-+
-    sta NEAR_LEFT
-    txa
-    clc
-    adc #SEEN_COLS - SEEN_LEFT + NEAR_MARGIN/2
-    sta NEAR_RIGHT
-}
-!if ACTOR_Y_LIMIT >= 255 or CAMERA_X_MAX/2 + SEEN_COLS - SEEN_LEFT + NEAR_MARGIN/2 > 255 {
-    !error "NEAR_BOTTOM or NEAR_RIGHT does not fit a byte"
-}
-
-; go to .far unless the position .x,index/.y,index is near
-!macro bfar_x .x, .y, .far {
-    lda .y, x
-    cmp NEAR_TOP
-    bcc .far
-    cmp NEAR_BOTTOM
-    bcs .far
-    lda .x, x
-    cmp NEAR_LEFT
-    bcc .far
-    cmp NEAR_RIGHT
-    bcs .far
-}
-
-; everybody at their place, on entering the area
 !macro load_actors {
     ldx #PLACED
     stx ALIVE
