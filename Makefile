@@ -36,7 +36,7 @@ DIFFTEST_OUT ?= $(BUILD)/difftest
 DIFF_REF    ?= HEAD
 CARTBOOT    ?= tools/cartboot.py
 AREA        ?= demo
-AREA_FILES  := map.bin colors.bin screen.bin pixels.bin area.acme placed.acme
+AREA_FILES  := map.bin colors.bin screen.bin pixels.bin ground.bin area.acme placed.acme
 
 # EAPI is not redistributed here.
 # Fetch its sources at a pinned revision and assemble them with the acme we already depend on.

@@ -8,6 +8,9 @@ hex digits, one VIC colour per multicolor pixel.
 Storing colours rather than bit pairs is what makes it editable: which colour lands in %01, %10 or %11 is not the
 author's decision but the encoder's, and it is made at export exactly as tools/mktiles.py makes it -- most-used in
 %11, so a cell a sprite pointer spoils loses its least important colour.
+A tile's `ground` says where actors cannot simply walk: two rows of three characters, one per char cell, `.` for free and
+`#` wall, `~` water or `!` hurts for the marked ones.  A tile without it is free, and one tile has one kind of mark, which
+is what fits a byte: see ground_byte.
 A slot is a sheet position, 8 across like mktiles' sheet, and never moves unless the editor moves it.
 
 An area is `assets/areas/<name>.map`, the 1024 bytes of map.bin as they stand, plus `<name>.area`, JSON naming its
@@ -45,6 +48,12 @@ FORMAT = 1
 SHEET_COLS = 8                      # mktiles' SHEET_COLS: a slot is row*8 + col of the sheet
 SHEET_ROWS = TILES // SHEET_COLS
 FREE_COLORS = 3                     # a char cell's own colours besides the shared %00
+
+# What can be marked on a tile's chars: the letter in the .tileset, and the name.  The position is the engine's GROUND_*
+# in src/config.acme, the top two bits of the byte.
+GROUND_KINDS = (("#", "wall"), ("~", "water"), ("!", "hurts"))
+GROUND_FREE = "."
+GROUND_KIND_SHIFT = TILE_CHARS      # below it a bit per char
 
 # The sprite-pointer cells and the visible part of the map, from the tool that already computes them.
 import ringcheck                    # noqa: E402  (needs the sys.path above)
@@ -139,13 +148,49 @@ def cell_colors(cell, bg):
     return [c for c in dict.fromkeys(np.asarray(cell).reshape(-1).tolist()) if c != bg]
 
 
+def ground_byte(kind, chars):
+    """The engine's byte for a tile with GROUND_KINDS[kind] on `chars`: bit n is char n, the kind is above them.
+
+    A tile with nothing marked is 0, whatever the kind.
+    """
+    bits = sum(1 << c for c in set(chars))
+    return bits and bits | kind << GROUND_KIND_SHIFT
+
+
+def ground_parts(byte):
+    """ground_byte backwards: (kind, chars)."""
+    return int(byte) >> GROUND_KIND_SHIFT, [c for c in range(TILE_CHARS) if int(byte) >> c & 1]
+
+
+def ground_rows(byte):
+    """The byte as the .tileset spells it."""
+    kind, chars = ground_parts(byte)
+    text = "".join(GROUND_KINDS[kind][0] if c in chars else GROUND_FREE for c in range(TILE_CHARS))
+    return [text[i:i + TILE_COLS] for i in range(0, TILE_CHARS, TILE_COLS)]
+
+
+def parse_ground(rows, where):
+    letters = [k for k, _ in GROUND_KINDS]
+    if (not isinstance(rows, list) or len(rows) != TILE_ROWS
+            or any(not isinstance(r, str) or len(r) != TILE_COLS for r in rows)
+            or not set("".join(rows)) <= {GROUND_FREE, *letters}):
+        raise FormatError(f"{where}: ground must be {TILE_ROWS} rows of {TILE_COLS} out of {GROUND_FREE}{''.join(letters)}")
+    text = "".join(rows)
+    used = set(text) - {GROUND_FREE}
+    if len(used) > 1:
+        raise FormatError(f"{where}: ground mixes {' and '.join(sorted(used))}, a tile has one kind")
+    return ground_byte(letters.index(used.pop()), [c for c, k in enumerate(text) if k != GROUND_FREE]) if used else 0
+
+
 class Tileset:
-    def __init__(self, name, bg, px=None, names=None):
+    def __init__(self, name, bg, px=None, names=None, ground=None):
         self.name = name
         self.bg = bg
         self.px = (np.full((TILES, ROWS_PER_TILE, MC_PER_TILE), bg, dtype=np.uint8) if px is None
                    else np.asarray(px, dtype=np.uint8).copy())
         self.names = dict(names or {})
+        self.ground = (np.zeros(TILES, dtype=np.uint8) if ground is None      # ground_byte per slot
+                       else np.asarray(ground, dtype=np.uint8).copy())
 
     @property
     def path(self):
@@ -179,6 +224,8 @@ class Tileset:
                     raise FormatError(f"{path}: slot {slot} has a character that is not a hex digit")
             if tile.get("name"):
                 ts.names[slot] = tile["name"]
+            if "ground" in tile:
+                ts.ground[slot] = parse_ground(tile["ground"], f"{path}: slot {slot}")
         bad = ts.violations()
         if bad:
             raise FormatError(f"{path}: " + "; ".join(describe_violation(*v) for v in bad[:5]))
@@ -188,10 +235,12 @@ class Tileset:
         path = path or self.path
         tiles = {}
         for slot in range(TILES):
-            if self.used(slot) or slot in self.names:
+            if not self.empty(slot):
                 entry = {}
                 if slot in self.names:
                     entry["name"] = self.names[slot]
+                if self.ground[slot]:
+                    entry["ground"] = ground_rows(self.ground[slot])
                 entry["rows"] = ["".join(f"{v:x}" for v in row) for row in self.px[slot]]
                 tiles[str(slot)] = entry
         doc = {"format": FORMAT, "background": gfx.COLOR_NAMES[self.bg], "tiles": tiles}
@@ -204,6 +253,10 @@ class Tileset:
 
     def used(self, slot):
         return bool((self.px[slot] != self.bg).any())
+
+    def empty(self, slot):
+        """Is there nothing in this slot worth keeping?"""
+        return not self.used(slot) and slot not in self.names and not self.ground[slot]
 
     def cell(self, slot, char):
         return self.px[slot][char_box(char)]
@@ -408,13 +461,15 @@ def read_planes(directory):
 
 def import_bins(directory, name, bg):
     pixels, screen, color = read_planes(directory)
-    return Tileset(name, bg, gfx.tile_colors(pixels, screen, color, bg))
+    path = os.path.join(directory, "ground.bin")
+    ground = np.fromfile(path, dtype=np.uint8) if os.path.exists(path) else None
+    return Tileset(name, bg, gfx.tile_colors(pixels, screen, color, bg), ground=ground)
 
 
 def export(area, tileset, root=ROOT):
     """Write the area and its tileset as the files the build takes.  Returns warnings, does not refuse."""
     pixels, screen, color, _ = tileset.encode()
-    gfx.write_tileset(root, pixels, screen, color, tileset.bg)
+    gfx.write_tileset(root, pixels, screen, color, tileset.bg, tileset.ground)
     area.map.tofile(os.path.join(root, "map.bin"))
     with open(os.path.join(root, "placed.acme"), "w") as f:
         f.write(area.source())
@@ -431,7 +486,7 @@ def main():
     s = sub.add_parser("import-tiles", help="a .tiles source becomes assets/tilesets/<name>.tileset")
     s.add_argument("source")
     s.add_argument("--name", required=True)
-    s = sub.add_parser("import-bins", help="colors/screen/pixels.bin in a directory become a tileset")
+    s = sub.add_parser("import-bins", help="colors/screen/pixels.bin, and ground.bin if there is one, in a directory become a tileset")
     s.add_argument("directory")
     s.add_argument("--name", required=True)
     s.add_argument("--bg", help="the %%00 the bins were drawn against; default the AREA_BACKGROUND in the build")
@@ -439,7 +494,7 @@ def main():
     s.add_argument("map")
     s.add_argument("--name", required=True)
     s.add_argument("--tileset", required=True)
-    s = sub.add_parser("export", help="write an area into map/colors/screen/pixels.bin, area.acme and placed.acme")
+    s = sub.add_parser("export", help="write an area into map/colors/screen/pixels/ground.bin, area.acme and placed.acme")
     s.add_argument("area")
     s.add_argument("-o", "--out", default=ROOT)
     sub.add_parser("check", help="load every tileset and area and report the sprite-pointer cells that blink")
@@ -467,7 +522,7 @@ def main():
             ts = Tileset.load(os.path.join(TILESET_DIR, area.tileset + ".tileset"))
             for w in export(area, ts, a.out):
                 print("warning:", w)
-            print(f"{a.out}: map.bin, colors.bin, screen.bin, pixels.bin, area.acme, placed.acme from area {area.name}")
+            print(f"{a.out}: map.bin, colors.bin, screen.bin, pixels.bin, ground.bin, area.acme, placed.acme from area {area.name}")
         elif a.cmd == "check":
             phase = engine_constants()["phase"]
             tilesets = {n: Tileset.load(os.path.join(TILESET_DIR, n + ".tileset"))

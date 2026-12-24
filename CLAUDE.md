@@ -66,7 +66,7 @@ one that `make` then considers up to date.
 `cartconv -c` validates the result).
 Tile data is `!bin`'d into the image at the `TILE_*` addresses, so there is no separate asset pipeline — adding a
 tile-data file means only picking an address in `lib/mem.acme` and a `!bin` in `engine.acme`.
-The area's files — `map.bin`, the `colors.bin`/`screen.bin`/`pixels.bin` tileset and `area.acme` with its `%00`, `placed.acme` with its actors — are
+The area's files — `map.bin`, the `colors.bin`/`screen.bin`/`pixels.bin`/`ground.bin` tileset and `area.acme` with its `%00`, `placed.acme` with its actors — are
 checked in as built, so there is nothing to run before a build.
 They are exported from `assets/areas/` and `assets/tilesets/` by `tools/tatort.py`, by hand and not by `make`; see
 _Tilesets and areas_.
@@ -131,7 +131,8 @@ Highlights:
 - VIC uses bank 3 (`$c000-$ffff`): bitmap at `$c000`, screen at `$e000`, sprite frames at `$e400`.
   Sprite pointers live at `SPRITE_PTR = SCREEN+$0400-8`.
 - The area's tileset is `TILE_COLOR`/`TILE_SCREEN` (768 bytes each) and `TILE_PIXELS` (`$9600-$adff`, 6k), each base a multiple of `TILES` — see _Tile copying_ for why that alignment is worth raster lines.
-  `$ae00-$bfff` is free and so is `$5000-$8fff` — `$3400-$357f` is the map's guard band, see _The camera_, and the actors'
+- `TILE_GROUND` (`$8f80-$8fff`) says which chars of a tile are not free to walk on, see _Ground_.
+  `$ae00-$bfff` is free and so is `$5000-$8f7f` — `$3400-$357f` is the map's guard band, see _The camera_, and the actors'
   tables and the display lists are at `$3600-$3bab`, the main loop at `MAIN_CODE` = `$3c00` — so RAM is not the constraint here; the code segment's ~1.1k against `SONG_DATA` is.
   The 4k of RAM under the I/O area is part of the bitmap, so `tiles.acme` toggles `RAM_ROM_SELECTION` to `ALL_RAM` around pixel writes.
 - `$0200-$07ff` belongs to the cartridge boot: `EF_COPIER` (the relocated copier), `EF_TBL_RAM` (the chunk table,
@@ -222,7 +223,7 @@ Two consequences worth having in mind before touching the copy or scroll code:
   the end of the guard band in the copy epilogue and it never fires, over ~6500 frames of the stick going round all four
   corners of the camera's range, 256 frames per diagonal.
 
-**An area _is_ four data files**: `map.bin` plus the tileset it indexes into — `colors.bin`, `screen.bin`, `pixels.bin` —
+**An area _is_ five data files**: `map.bin` plus the tileset it indexes into — `colors.bin`, `screen.bin`, `pixels.bin`, `ground.bin` —
 and two source files, `area.acme` with its `AREA_BACKGROUND` and `placed.acme` with its actors.
 They are what the engine loads, and they are export output of the `demo` area in `assets/areas/`, drawn with the
 `forest` tileset — see _Tilesets and areas_.
@@ -237,6 +238,15 @@ their indices are dense `0..n-1` and each plane is `TILES` bytes wide regardless
 A megabyte of flash makes a tileset per area free, and areas that share a look can share one.
 One thing follows: **a map index means nothing outside its own area**, so nothing may compare an index in one area's
 `map.bin` against another's.
+
+### Ground — what a tile is to walk on
+
+`ground.bin` is a byte per tile at `TILE_GROUND`: bit _n_ is set if char _n_ (`tile_row*TILE_COLS + tile_col`) is not free,
+and the top two bits say what the marked chars are, `GROUND_WALL`, `GROUND_WATER` or `GROUND_HURTS` in `config.acme`.
+One kind per tile is the price of the byte; marking per char is what lets a shoreline run through a tile.
+A free tile is 0, so test the char bits before the kind.
+`GROUND_KINDS` in `tools/c64area.py` is the same list; the `.tileset` spells it as two rows of `.`, `#`, `~`, `!`.
+**Nothing in the engine reads it yet**: actors still walk through everything.
 
 ### The camera — the whole area is visible, and nothing outside it
 
@@ -540,7 +550,7 @@ the tileset — so map bytes stay valid across tileset edits, which `mktiles`' p
 `tools/tatort.py`, the tile and area editor (PySide6), edits both.
 It refuses what the hardware cannot show — a fourth colour in a char cell — and outlines the
 sprite-pointer cells of `RING_PHASE`, in magenta where the tile placed there will blink.
-**The root `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin`/`area.acme`/`placed.acme` are export output**, written by the editor's Ctrl+E or
+**The root `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin`/`ground.bin`/`area.acme`/`placed.acme` are export output**, written by the editor's Ctrl+E or
 `tools/c64area.py export <area>`, and still checked in so the build needs no Python.
 Edit the area, not them: an edit to the exported files is lost on the next export.
 Exporting the `demo` area reproduces the checked-in files byte for byte, which is the test of the encoder.
@@ -750,7 +760,7 @@ make budget                               # worst frame's raster line, all four 
 make difftest DIFF_REF=HEAD               # rendering after long diagonal runs, against a revision or a tree
 ```
 
-- **`check-assets`**: `tools/c64area.py check`, and the checked-in `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin`/`area.acme`/
+- **`check-assets`**: `tools/c64area.py check`, and the checked-in `map.bin`/`colors.bin`/`screen.bin`/`pixels.bin`/`ground.bin`/`area.acme`/
   `placed.acme` are byte for byte what exporting the `demo` area gives; `tools/c64sprite.py check` does the same for
   `spr/` and `tools/c64actor.py check` for `types.acme` — so an edit to one side that never reached the other fails.
 - **`cartboot`**: `tools/cartboot.py` boots `engine.crt` under `x64` and checks the exit screenshot for the engine's

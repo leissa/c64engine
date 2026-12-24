@@ -52,7 +52,7 @@ def build(out):
     pixels, screen, color, _ = ts.encode()
     gfx.write_tileset(out, pixels, screen, color, ts.bg)
     m.tofile(os.path.join(out, "map.bin"))
-    print(f"{out}: map.bin, colors.bin, screen.bin, pixels.bin, area.acme")
+    print(f"{out}: map.bin, colors.bin, screen.bin, pixels.bin, ground.bin, area.acme")
 
 
 def classify(path):

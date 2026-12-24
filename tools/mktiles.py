@@ -342,7 +342,7 @@ def main():
         base = py * SHEET_COLS + px
         shape = "" if b.w * b.h == 1 else f" + r*{SHEET_COLS}+c for {b.h}x{b.w}"
         print(f"  {b.kind:7} {b.name:<20} {b.w}x{b.h}  slot {base}{shape}")
-    print(f"{a.out}/: colors.bin, screen.bin, pixels.bin, area.acme")
+    print(f"{a.out}/: colors.bin, screen.bin, pixels.bin, ground.bin, area.acme")
     print(f"{sheet}: the sheet, {SHEET_COLS} tiles across")
 
 

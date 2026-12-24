@@ -8,7 +8,7 @@ put on them.
 
 Everything it loads and saves is described in tools/c64area.py: tilesets in assets/tilesets/, areas in assets/areas/.
 The actors' types are assets/actors.types, a text file described in tools/c64actor.py; it is read at start-up.
-Export (Ctrl+E) writes the current area into the four .bin files the build reads, its %00 into area.acme, its actors
+Export (Ctrl+E) writes the current area into the .bin files the build reads, its %00 into area.acme, its actors
 into placed.acme and the types into types.acme.
 
 What it enforces rather than leaves to the build:
@@ -33,8 +33,11 @@ Actors:      A switches the map between tiles and actors.  Left places the type 
              actor under the cursor; right picks its type and direction; R and Shift+R turn it, Del removes it.
              An actor moves in steps of 2 pixels, the engine's unit.  An arrow shows where it is heading.
 Tileset:     drag selects a rectangle; Ctrl+drag moves it, renumbering every map that uses the tileset.
-             Ctrl+C / Ctrl+V copy and paste the selection's pixels.  Right click for rename and clear.
+             Ctrl+C / Ctrl+V copy and paste the selection's pixels and ground.  Right click for rename and clear.
 Tile editor: left paints the primary colour, right the secondary, Ctrl+click picks, Shift+click flood fills.
+Ground:      W shows where actors cannot simply walk, as stripes on every view, and the tile editor then marks chars instead
+             of painting pixels: left marks, right frees, with Shift the whole tile, Ctrl+click picks the kind.
+             1, 2 and 3 choose it: wall, water or hurts.  A tile has one kind, so marking with another changes all of it.
 """
 import copy
 import math
@@ -43,7 +46,7 @@ import sys
 
 import numpy as np
 from PySide6.QtCore import Qt, QRectF, QPointF, QTimer
-from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox, QScrollArea, QVBoxLayout, QWidget
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -67,14 +70,24 @@ REFUSED = QColor(255, 40, 40, 230)
 QUADRANT_PEN = QColor(255, 255, 255, 170)            # the guides that cut the area into halves ...
 OCTANT_PEN = QColor(255, 255, 255, 90)               # ... and eighths
 
+GROUND_RGB = np.array([(255, 40, 40), (60, 220, 255), (255, 170, 0)], dtype=np.uint8)     # by ca.GROUND_KINDS
+
 ACTOR_W, ACTOR_H = 24, 21                            # an actor's sprite in C64 pixels
 ACTOR_PEN = QColor(255, 255, 255, 230)               # the picked actor
 UNKNOWN_PEN = QColor(255, 64, 220, 230)              # an actor whose type does not exist
 
 
-def tiles_rgb(ts):
-    """(TILES, 16, 24, 3): every tile at C64 resolution, multicolor pixels doubled."""
-    return np.repeat(PAL[ts.px], 2, axis=2)
+def tiles_rgb(ts, ground=False):
+    """(TILES, 16, 24, 3): every tile at C64 resolution, multicolor pixels doubled; with `ground`, its marks as stripes."""
+    rgb = np.repeat(PAL[ts.px], 2, axis=2)
+    if ground:
+        y, x = np.indices((TILE_H, TILE_W))
+        stripes = (x + y) % 4 < 2
+        chars = ca.char_of(y, x // 2)
+        for slot in np.flatnonzero(ts.ground):
+            kind, marked = ca.ground_parts(ts.ground[slot])
+            rgb[slot][stripes & np.isin(chars, marked)] = GROUND_RGB[kind]
+    return rgb
 
 
 def actor_image(colours):
@@ -148,7 +161,7 @@ class PaletteBar(kit.SwatchBar):
 # -------------------------------------------------------------------------------------------------------------
 
 class TileEditor(kit.PixelEditor):
-    ATTRS = ("px",)
+    ATTRS = ("px", "ground")
 
     def __init__(self, win):
         super().__init__(win, MC_PER_TILE, ROWS_PER_TILE, 2)
@@ -179,7 +192,7 @@ class TileEditor(kit.PixelEditor):
         s, ox, oy = self.scale()
         cv = self.canvas()
         rows, cols = cv.shape
-        self.draw_canvas(p, np.repeat(PAL[cv], 2, axis=1))
+        self.draw_canvas(p, self.join(tiles_rgb(ts, self.win.act_ground.isChecked())))
 
         if self.win.act_codes.isChecked():
             # The pixels the encoder puts in %01/%10 -- the ones a sprite pointer byte would recolour.
@@ -234,16 +247,41 @@ class TileEditor(kit.PixelEditor):
             self.win.tileset_changed()
         return True
 
+    def mark(self, slot, chars, right):
+        """Mark chars of a tile with the current kind of ground, or free them."""
+        ts = self.win.tileset
+        kind, marked = ca.ground_parts(ts.ground[slot])
+        if right:
+            marked = set(marked) - set(chars)
+        else:
+            kind, marked = self.win.ground_kind(), set(marked) | set(chars)
+        byte = ca.ground_byte(kind, marked)
+        if byte != ts.ground[slot]:
+            ts.ground[slot] = byte
+            self.win.tileset_changed()
+
     def paint(self, y, x, right):
+        if self.win.act_ground.isChecked():
+            slot, ly, lx = self.locate(y, x)
+            self.mark(slot, [ca.char_of(ly, lx)], right)
+            return
         self.apply({self.locate(y, x): self.win.palette.ink(right)})
 
     def pick(self, y, x, right):
+        if self.win.act_ground.isChecked():
+            slot = self.locate(y, x)[0]
+            if self.win.tileset.ground[slot]:
+                self.win.act_kinds[ca.ground_parts(self.win.tileset.ground[slot])[0]].trigger()
+            return
         colour = int(self.canvas()[y, x])
         self.win.palette.clicked(colour, right)
         self.win.palette.update()
         self.win.status(f"picked {gfx.COLOR_NAMES[colour]}")
 
     def flood(self, y, x, right):
+        if self.win.act_ground.isChecked():
+            self.mark(self.locate(y, x)[0], range(ca.TILE_CHARS), right)
+            return
         colour = self.win.palette.ink(right)
         self.apply({self.locate(*at): colour for at in kit.region(self.canvas(), y, x)})
 
@@ -251,6 +289,10 @@ class TileEditor(kit.PixelEditor):
         slot, ly, lx = self.locate(y, x)
         ts = self.win.tileset
         char = ca.char_of(ly, lx)
+        if self.win.act_ground.isChecked():
+            self.win.status(f"slot {slot} {ts.names.get(slot, '')}  char {char}  {self.win.describe_ground(slot, char)}  "
+                            f"— left marks {ca.GROUND_KINDS[self.win.ground_kind()][1]}, right frees", 0)
+            return
         used = ca.cell_colors(ts.cell(slot, char), ts.bg)
         self.win.status(f"slot {slot} {ts.names.get(slot, '')}  char {char}  "
                         f"{gfx.COLOR_NAMES[int(ts.px[slot, ly, lx])]}  — cell uses {len(used)}/3: "
@@ -300,7 +342,7 @@ class MapView(QWidget):
         if area is None:
             self.image = None
         else:
-            t = tiles_rgb(ts)[area.map]                      # (32, 32, 16, 24, 3)
+            t = tiles_rgb(ts, self.win.act_ground.isChecked())[area.map]                      # (32, 32, 16, 24, 3)
             self.image = qimage(t.transpose(0, 2, 1, 3, 4).reshape(AREA_ROWS * TILE_H, AREA_COLS * TILE_W, 3))
             self.blink = area.blinking(ts, self.win.project.phase)
         self.update()
@@ -482,6 +524,8 @@ class MapView(QWidget):
         mc, mr = int(x // (CHAR_W * self.zoom)), int(y // (CHAR_H * self.zoom))
         slot = int(self.win.area.map[hit])
         text = f"tile ({hit[1]},{hit[0]})  char ({mc},{mr})  slot {slot} {self.win.tileset.names.get(slot, '')}"
+        if self.win.act_ground.isChecked():
+            text += "  " + self.win.describe_ground(slot, mr % TILE_ROWS * TILE_COLS + mc % TILE_COLS)
         if (mc, mr) in self.blink:
             sprite, _, blinks = self.blink[(mc, mr)]
             text += (f"  — sprite {sprite}'s pointer byte: "
@@ -608,6 +652,17 @@ class Window(kit.EditorWindow):
         act(t, "&Import .tiles source…", self.import_tiles)
         act(t, "Change &background (%00)…", self.change_background)
 
+        t.addSeparator()
+        self.act_ground = toggle(t, "Edit the &ground: where actors can walk", "W", False)
+        kinds = QActionGroup(self)
+        self.act_kinds = []
+        for i, (_, name) in enumerate(ca.GROUND_KINDS):
+            k = act(t, f"Mark as &{i + 1} {name}", lambda _=False, name=name: self.status(f"marks {name}"), str(i + 1))
+            k.setCheckable(True)
+            kinds.addAction(k)
+            self.act_kinds.append(k)
+        self.act_kinds[0].setChecked(True)
+
         v = mb.addMenu("&View")
         self.act_pointers = toggle(v, "Sprite-&pointer cells", "P", True)
         self.act_grid = toggle(v, "Tile &grid", "G", False)
@@ -647,6 +702,14 @@ class Window(kit.EditorWindow):
             self._codes = self.tileset.encode()[3]
         return self._codes
 
+    def ground_kind(self):
+        """What the tile editor marks, an index into ca.GROUND_KINDS."""
+        return next(i for i, a in enumerate(self.act_kinds) if a.isChecked())
+
+    def describe_ground(self, slot, char):
+        kind, marked = ca.ground_parts(self.tileset.ground[slot])
+        return ca.GROUND_KINDS[kind][1] if char in marked else "free"
+
     def tileset_changed(self):
         self._codes = None
         self.refresh()
@@ -661,10 +724,10 @@ class Window(kit.EditorWindow):
     # --- what the sheet shows ------------------------------------------------------------------------------
 
     def sheet_rgb(self):
-        return tiles_rgb(self.tileset) if self.tileset else None
+        return tiles_rgb(self.tileset, self.act_ground.isChecked()) if self.tileset else None
 
     def slot_shaded(self, slot):
-        return not self.tileset.used(slot) and slot not in self.tileset.names
+        return self.tileset.empty(slot)
 
     def slot_name(self, slot):
         return self.tileset.names.get(slot, "")
@@ -734,12 +797,12 @@ class Window(kit.EditorWindow):
     def move_slots(self, src, dst):
         ts = self.tileset
         perm = ca.permutation_for_move(src, dst)
-        px = ts.px.copy()
-        for s in range(TILES):
-            px[perm[s]] = ts.px[s]
+        px, ground = ts.px.copy(), ts.ground.copy()
+        px[perm], ground[perm] = ts.px, ts.ground
         names = {perm[s]: n for s, n in ts.names.items()}
         lut = np.array(perm, dtype=np.uint8)
-        changes = [(ts, "px", ts.px.copy(), px), (ts, "names", dict(ts.names), names)]
+        changes = [(ts, "px", ts.px.copy(), px), (ts, "ground", ts.ground.copy(), ground),
+                   (ts, "names", dict(ts.names), names)]
         users = self.project.areas_using(ts.name)
         changes += [(a, "map", a.map.copy(), lut[a.map]) for a in users]
         self.push("move tiles", changes)
@@ -749,7 +812,8 @@ class Window(kit.EditorWindow):
     def copy_tiles(self):
         if self.tileset is None:
             return
-        self.clipboard = (self.tileset.bg, [[self.tileset.px[s].copy() for s in row] for row in self.sheet.slots()])
+        self.clipboard = (self.tileset.bg, [[(self.tileset.px[s].copy(), self.tileset.ground[s]) for s in row]
+                                             for row in self.sheet.slots()])
         self.status(f"copied {sum(len(r) for r in self.clipboard[1])} tile(s)")
 
     def paste_tiles(self):
@@ -757,26 +821,27 @@ class Window(kit.EditorWindow):
         if ts is None or self.clipboard is None:
             return
         bg, rows = self.clipboard
-        px = ts.px.copy()
-        for slot, tile in self.sheet.paste_pairs(rows):
-            px[slot] = tile
+        px, ground = ts.px.copy(), ts.ground.copy()
+        for slot, (tile, marks) in self.sheet.paste_pairs(rows):
+            px[slot], ground[slot] = tile, marks
         bad = ts.violations(px)
         if bad:
             self.status("refused: " + ca.describe_violation(*bad[0])
                         + (f" -- copied against {gfx.COLOR_NAMES[bg]}" if bg != ts.bg else ""))
             return
-        self.push("paste tiles", [(ts, "px", ts.px.copy(), px)])
+        self.push("paste tiles", [(ts, "px", ts.px.copy(), px), (ts, "ground", ts.ground.copy(), ground)])
 
     def clear_tiles(self):
         ts = self.tileset
         if ts is None:
             return
-        px = ts.px.copy()
+        px, ground = ts.px.copy(), ts.ground.copy()
         names = dict(ts.names)
         for s in self.sheet.selected():
-            px[s] = ts.bg
+            px[s], ground[s] = ts.bg, 0
             names.pop(s, None)
-        self.push("clear tiles", [(ts, "px", ts.px.copy(), px), (ts, "names", dict(ts.names), names)])
+        self.push("clear tiles", [(ts, "px", ts.px.copy(), px), (ts, "ground", ts.ground.copy(), ground),
+                                  (ts, "names", dict(ts.names), names)])
 
     def rename_tile(self):
         ts = self.tileset
@@ -871,8 +936,8 @@ class Window(kit.EditorWindow):
         except ca.FormatError as e:
             QMessageBox.warning(self, "Export", str(e))
             return
-        self.status(f"exported area {self.area.name} to map.bin, colors.bin, screen.bin, pixels.bin, area.acme, "
-                    "placed.acme, types.acme"
+        self.status(f"exported area {self.area.name} to map.bin, colors.bin, screen.bin, pixels.bin, ground.bin, "
+                    "area.acme, placed.acme, types.acme"
                     + ("; " + "; ".join(warnings) if warnings else ""))
 
 

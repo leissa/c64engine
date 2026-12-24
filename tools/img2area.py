@@ -156,7 +156,7 @@ def main():
     with open(os.path.join(a.out, "map.bin"), "wb") as f:
         f.write(area.tobytes())
     gfx.write_tileset(a.out, pixels[used], screen[used], color[used], bg)
-    print(f"{a.out}/: map.bin ({area.size} bytes) + colors/screen/pixels.bin + area.acme")
+    print(f"{a.out}/: map.bin ({area.size} bytes) + colors/screen/pixels/ground.bin + area.acme")
 
     prefix = a.preview or os.path.splitext(a.image)[0]
     identity = np.arange(a.cols * rows).reshape(rows, a.cols)

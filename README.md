@@ -112,14 +112,14 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
     index lives at `TILE_MAP + row*AREA_COLS + col`.
     The camera is clamped to it, so the scroll stops at the edges, and every pixel of the area can be shown.
 
-  These four files *are* the area, checked in as built, together with `area.acme`, which carries its background color,
+  These files *are* the area, checked in as built, together with `ground.bin`, see below, `area.acme`, which carries its background color,
   and `placed.acme`, its actors.
   They are exported from the `demo` area and its `forest` tileset, see [Making Content](#making-content).
   The tileset is per area rather than global, which is why its indices are dense: the `forest` tileset fills 112 of the
   `TILES` = 128 slots, of which the demo map uses 74, and a tileset per area costs nothing on a 1 MiB cartridge.
   Areas that share a look can share one.
 
-  The other three files are indexed **by char position first and by tile second**, not tile by tile.
+  The three files with the graphics are indexed **by char position first and by tile second**, not tile by tile.
   The copy loop reads `TILE_<what> + char*TILES + tile`, so all 128 bytes for char 0 come first, then all of char 1, and so on up to char 5.
   `TILES` = 128 is what makes that fast: the copy reads a plane with `abs,x` indexed by the tile, so each plane is aligned to 128 bytes and never straddles a page.
   That is worth two raster lines a frame in page-crossing penalties.
@@ -134,6 +134,10 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
   - `colors.bin`: 6 bytes per tile, one per char, and goes to color RAM.
 
     Upper 4 bits are ignored, lower 4 bits are the color for `%11`.
+
+  `ground.bin` is a single byte per tile and says where it is not free to walk: a bit for each of its six chars, and in
+  the top two bits whether those are wall, water or something that hurts.
+  The engine does not use it yet.
 
   Color `%00` (the shared background color) is `AREA_BACKGROUND` in `area.acme`, which the export writes from the tileset; green for the demo area.
   It wants to be the color the area is mostly made of, because that leaves each cell's three own colors for detail.
@@ -172,7 +176,7 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
   tools/ringphase.py --phase 344 --art
   ```
 
-  All four files are linked into the image by `src/engine.acme` at the addresses given in `src/lib/mem.acme`, and travel in
+  All these files are linked into the image by `src/engine.acme` at the addresses given in `src/lib/mem.acme`, and travel in
   the cartridge from there.
 
 ## Making Content
@@ -183,7 +187,7 @@ Both are checked in, so building needs no Python packages, and `make test` fails
 
 | what              | source                              | edit with              | export                                              |
 | ----------------- | ----------------------------------- | ---------------------- | --------------------------------------------------- |
-| tileset           | `assets/tilesets/<name>.tileset`    | `tools/tatort.py`      | `pixels.bin`, `screen.bin`, `colors.bin`, `area.acme` |
+| tileset           | `assets/tilesets/<name>.tileset`    | `tools/tatort.py`      | `pixels.bin`, `screen.bin`, `colors.bin`, `ground.bin`, `area.acme` |
 | area: its map     | `assets/areas/<name>.map`           | `tools/tatort.py`      | `map.bin`                                           |
 | area: its actors  | `assets/areas/<name>.area`          | `tools/tatort.py`      | `placed.acme`                                       |
 | actor types       | `assets/actors.types`               | a text editor          | `types.acme`                                        |
@@ -226,6 +230,9 @@ spoil: magenta where the tile there will blink.
 | tile                  | left / right                  | paint the primary / secondary color                           |
 |                       | `Ctrl`+click, `Shift`+click   | pick a color, flood fill                                      |
 |                       | `C`                           | mark the pixels in `%01` and `%10`                            |
+| tile, ground          | `W`                           | show the ground everywhere, and edit it instead of the pixels |
+|                       | left / right                  | mark a char / free it; with `Shift` the whole tile            |
+|                       | `1`, `2`, `3`, `Ctrl`+click   | what to mark: wall, water, hurts, or like the clicked tile    |
 
 New areas and tilesets are in the Area and Tileset menus, and so is changing the background color `%00`.
 Actors sit on a grid of 2 pixels, the engine's unit for everything that moves.

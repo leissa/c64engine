@@ -49,10 +49,9 @@
 
 *=TILE_MAP
 !bin "map.bin"
-; These four files *are* the area: map.bin plus the tileset it indexes into, authored assets with no
-; generator behind them.  Their shape is therefore not a free parameter -- a file of the wrong one
-; assembles happily and then scrolls garbage, which is slow to diagnose -- so check each against the
-; constants it has to agree with.
+; map.bin and the tileset it indexes into *are* the area, exported from assets/ by tools/tatort.py.
+; Their shape is not a free parameter -- a file of the wrong one assembles happily and then scrolls garbage, which is
+; slow to diagnose -- so check each against the constants it has to agree with.
 !if * - TILE_MAP != AREA_COLS*AREA_ROWS {
     !error "map.bin is ", *-TILE_MAP, " bytes but AREA_COLS*AREA_ROWS is ", AREA_COLS*AREA_ROWS, "; the file and the area size disagree"
 }
@@ -78,6 +77,12 @@ TILE_MAP_GUARD_ROWS = (SCROLL_ROWS-1)/TILE_ROWS + 1
 +main_loop
 !if * > MAIN_CODE_END {
     !error "the main loop ends at ", *-1, ", past MAIN_CODE_END"
+}
+
+*=TILE_GROUND
+!bin "ground.bin"
+!if * - TILE_GROUND != TILES {
+    !error "ground.bin is ", *-TILE_GROUND, " bytes but TILES is ", TILES, "; the file and TILES disagree"
 }
 
 ; The tileset: one plane of TILES bytes per char, and -- for the pixels -- per char and pixel row.

@@ -187,6 +187,21 @@ SPRITES_MAX_Y    = 229 ; multiplexer gives up past this line
 ; Changing it means re-striding all three files, which the size assertions in engine.acme will catch you forgetting.
 TILES            = 128
 
+; A tile's byte in TILE_GROUND: a bit for each of its chars that is not free to walk on, and what these are.
+; Bit n is char n = tile_row*TILE_COLS + tile_col.  A free tile is 0, so the kind means nothing without a bit set.
+; tools/c64area.py writes it, and GROUND_KINDS there is the same list.
+GROUND_CHARS     = %00111111
+GROUND_KIND      = %11000000
+GROUND_WALL      = %00000000
+GROUND_WATER     = %01000000
+GROUND_HURTS     = %10000000
+!if GROUND_CHARS != (1 << TILE_CHARS) - 1 {
+    !error "GROUND_CHARS has to have a bit for each of the ", TILE_CHARS, " chars of a tile"
+}
+!if (TILE_GROUND & $ff) + TILES-1 > $ff {
+    !error "TILE_GROUND crosses a page"
+}
+
 ; AREA_BACKGROUND, the shared %00, is a property of the area and comes with it, in area.acme.
 ; It wants to be the colour the area is mostly made of, not black, for two reasons that both come from a char cell having only three colours of its own:
 ;   - a tile using nothing but %00 and %11 cannot be spoiled by the sprite pointers in the screen ring, and a flat

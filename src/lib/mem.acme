@@ -162,7 +162,9 @@ CLIP_WANT       = $3ba8; - $3bab, lines left, by place in the list
 ;             $3bac - $3bff free
 MAIN_CODE     = $3c00; - $4fff, the main loop, see actors.acme
 MAIN_CODE_END = $5000
-;             $5000 - $8fff, 16k  free
+;             $5000 - $8f7f, 16k  free
+; What the tiles are to walk on, a byte per tile, see GROUND_* in config.acme.  Inside a page like the planes below.
+TILE_GROUND = $8f80; - $8fff,  128b
 ; The area's tileset: TILES tiles of TILE_CHARS chars, one plane per char (per char and pixel row for the pixels),
 ; so char c of tile t is at TILE_COLOR + c*TILES + t.
 ; Each base is a multiple of TILES, which puts every plane inside a single page.
