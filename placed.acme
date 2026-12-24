@@ -3,7 +3,7 @@
 PLACED = 15
 !macro placed_table .field {
     +placed .field, 190, 30, ACTOR_TYPE_WANDERER, DIR_R
-    +placed .field, 200, 38, ACTOR_TYPE_BOX4, 0
+    +placed .field, 200, 38, ACTOR_TYPE_BOX11, 0
     +placed .field, 230, 46, ACTOR_TYPE_BOX6, DIR_R
     +placed .field, 290, 54, ACTOR_TYPE_BOX8, DIR_U
     +placed .field, 275, 88, ACTOR_TYPE_GHOST, DIR_U + DIR_L
@@ -13,8 +13,8 @@ PLACED = 15
     +placed .field, 323, 93, ACTOR_TYPE_BOX10, DIR_R
     +placed .field, 45, 157, ACTOR_TYPE_BOX14, DIR_D
     +placed .field, 324, 129, ACTOR_TYPE_WANDERER, DIR_U
-    +placed .field, 220, 162, ACTOR_TYPE_BOX5, DIR_L
+    +placed .field, 220, 162, ACTOR_TYPE_BOX12, DIR_L
     +placed .field, 290, 164, ACTOR_TYPE_BOX7, DIR_U
-    +placed .field, 11, 192, ACTOR_TYPE_BOX4, DIR_D
+    +placed .field, 11, 192, ACTOR_TYPE_BOX11, DIR_D
     +placed .field, 361, 202, ACTOR_TYPE_GHOST, DIR_R
 }

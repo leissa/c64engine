@@ -405,7 +405,14 @@ Slow actors do not move every frame: `ACTOR_SPEED` is a pattern of 8 frames.
 row _n_-1 of the area's table, and `+load_actors` fills the tables from it at start-up; there is no spawning after that.
 **All of them move all the time**, wherever the camera is. Letting those far away sleep was tried: it saved 800 of 1650 cycles on
 average and nothing in the worst frame, where everybody is near.
-`ALIVE` counts the actors in `ACTOR_ORDER`; nobody can die yet.
+
+**An attack is an entry in the same tables**: actor _n_'s is number `ATTACKS`+_n_, so the owner is known from the number and there
+is nothing to allocate. It is in `ACTOR_ORDER` only while it lasts, which is what makes it sorted and shown like an actor;
+`ALIVE` counts both, and taking a number out of the order (`remove_actor`) is all it takes to die until the area is entered
+again. So far only the hero attacks, `+hero_attack`: the sword has no speed, so the main loop leaves it where it is put,
+beside the hero and whatever the ground. `ATTACK_TIME` is the time it is out plus the pause after it.
+Its x may leave the area at the left and wrap, which the modulo 256 compares take; its y may not, the order is by y.
+`make regress` swings it in the first 64 frames of the script.
 
 **The types are `assets/actors.types`**, a text table for all areas, edited by hand; `tools/c64actor.py` describes its
 columns and exports it as `types.acme`. Areas name types, so rows can move; the engine's numbers are the row's.
@@ -977,7 +984,8 @@ acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o build/ap.prg src
 ```
 
 **Run it for 800M cycles**, about 40,000 frames: the worst frames are rare. With 18 slots 200M cycles read 11 and 400M read 1.
-With the `demo` area's 15 actors, a `CLIP_BUDGET` of 24 and 800M cycles it is between 60 and 64, about 3900 cycles.
+With the `demo` area's 15 actors, a `CLIP_BUDGET` of 24 and 800M cycles it is between 60 and 64, about 3900 cycles;
+with the sword swinging all the time and killing nobody between 44 and 48.
 What decides it is how many actors are in the picture, so it depends on the area: with 16
 actors always near the camera it was 12, about 780 cycles.
 Nothing has to fit the rare worst frame: a late one only skips a game step. It matters when frames are late regularly.

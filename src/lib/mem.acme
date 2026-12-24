@@ -47,7 +47,7 @@ ROW_SCREEN_POS_LO_TMP = $1d
 ROW_SCREEN_POS_HI_TMP = $1e
 
 SEEN                 = $1f ; how many entries SEEN_ACTOR and SEEN_Y have
-ALIVE                = $20 ; how many actors there are, the hero included
+ALIVE                = $20 ; how many actors and attacks there are, the hero included
 COL_PIXEL_POS_LO     = $21
 COL_PIXEL_POS_HI     = $22
 ROW_PIXEL_POS_LO     = $23
@@ -68,7 +68,7 @@ ROW_COPY               = $2e ; frames left in the row copy in flight, 0 = none
 SCROLL_LAST_VERTICAL   = $2f ; direction the last vertical scroll went, so a reversal can be spotted
 SCROLL_LAST_HORIZONTAL = $30 ; ... and the same for the horizontal axis
 SPRITE_COUNTER         = $31 ; display list position the multiplexer resumes its next irq at
-;                        $32 free
+STICK                  = $32 ; the joystick, active high: DIR_* and STICK_FIRE
 ; A zero page copy of config.acme's CTRL_Y_INVALID.
 ; The cycle exact code reads it instead of the immediate to spend one more cycle.
 CTRL_Y_INVALID_COPY    = $33
@@ -87,8 +87,9 @@ CAMERA_Y               = $3c
 ;                        $3d - $3f free
 
 ; The actors, indexed by actor 0..ACTORS-1, 0 is the hero; the rest of their tables is at ACTOR_FRAME.
-ACTORS          = 16; at most 24; each one costs main loop time, see "Measuring the main loop" in CLAUDE.md
-ACTOR_ORDER     = $40; - $5f, ALIVE actors sorted by ACTOR_Y, maintained across frames
+ACTORS          = 16; at most ATTACKS; each one costs main loop time, see "Measuring the main loop" in CLAUDE.md
+ATTACKS         = 16; an actor's attack is one too, number ATTACKS + its own; the tables have room for 32
+ACTOR_ORDER     = $40; - $5f, ALIVE actors and attacks sorted by ACTOR_Y, maintained across frames
 ACTOR_Y         = $60; - $7f, world y in units of 2 pixels
 ACTOR_X         = $80; - $9f, world x in double units, 4 pixels
 ACTOR_X_ODD     = $a0; - $bf, the odd unit in bit 7
@@ -104,7 +105,8 @@ CLIP_DST_A      = $dc; - $dd
 CLIP_DST_B      = $de; - $df
 SEEN_Y          = $e0; - $f7, their screen line
 ;                 $f8 - $ff free; -DHIDDEN_PROBE uses it
-!if ACTORS > 24 { !error "SEEN_ACTOR and SEEN_Y have room for 24 actors" }
+!if ACTORS > ATTACKS { !error "there are more ACTORS than numbers below ATTACKS" }
+!if ACTORS + 1 > 24 { !error "SEEN_ACTOR and SEEN_Y have room for 24 actors, and the hero's attack is one" }
 
 ; zero page: $0000 - $00ff
 ; cpu stack: $0100 - $01ff
@@ -143,7 +145,8 @@ ACTOR_COLOR_A = $3620
 ACTOR_COLOR_B = $3640
 ACTOR_DIR     = $3660
 ACTOR_SPEED   = $3680
-;               $36a0 - $36bf free
+ATTACK_TIME   = $36a0; - $36af, frames until an actor can attack again, see +hero_attack
+ACTOR_FACING  = $36b0; - $36bf, DIR_*, one of the four; so far only the hero has these two
 ACTOR_ROUTINE_LO = $36c0; what steers it, see act_walk
 ACTOR_ROUTINE_HI = $36e0
 SPRITE_LISTS = $3700; - $37ff, the two display lists, see sprites.acme

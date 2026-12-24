@@ -44,7 +44,7 @@ It shows up in the EasyFlash 3 menu as `Rasterfahndung`; override with `make CAR
 make run
 ```
 
-Use joystick in port 2 to run the demo.
+Use joystick in port 2 to run the demo; fire swings the sword, and whoever it hits is gone.
 Hold `RUN/STOP` while the machine resets to switch the cartridge off and drop to BASIC.
 
 The cartridge does not fit in ROM: the tile data at `$3000-$adff` lies straight through both cartridge windows, so a
@@ -74,6 +74,7 @@ VICE otherwise writes the cartridge image back on exit, which rewrites the name 
   moves the first one, which the camera follows.
   An area has up to 15 others placed in it.
   They move all the time, seen or not.
+  The hero has a sword, which is an actor of its own while it is out.
   See [Actor types](#actor-types) for how to define them and [Tatort](#tatort-tilesets-areas-and-actors) for how to place
   them.
   Their code runs in the main loop, outside the interrupts, and turns the visible ones into sprites every frame.

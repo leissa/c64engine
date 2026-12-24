@@ -103,6 +103,7 @@ DIR_U = %0001
 DIR_D = %0010
 DIR_L = %0100
 DIR_R = %1000
+STICK_FIRE = %00010000      ; in STICK only
 
 ; An actor moves one unit in every frame whose bit is set in its ACTOR_SPEED: 2 pixels, 100 a second.
 SPEED_FULL    = %11111111
@@ -290,7 +291,9 @@ MAIN_LOOP
     lda CIA1_DATA_PORT_A
 }
 }
-    eor #%00001111          ; active low
+    eor #%00011111          ; active low
+    and #%00011111
+    sta STICK
     and #%00001111
     sta ACTOR_DIR           ; actor 0 is the hero
 
@@ -427,6 +430,7 @@ MAIN_LOOP
     jmp .next_actor
 
 .moved
+    +hero_attack
 
 ; ---- the camera follows the hero ---------------------------------------------
 ; It moves by one step a frame at most, which is as fast as the hero is.
@@ -504,6 +508,7 @@ actors_frozen
 }
 
 +actor_routines
++attack_routines
 +ground_routines
 }
 
@@ -542,10 +547,170 @@ act_patrol !zone {
 }
 
 ;-------------------------------------------------------------------------------
+;   +hero_attack: the sword
+;
+;   An attack is an entry in the actors' tables like any other, so it is sorted and shown like one: actor n's is number
+;   ATTACKS+n, which says whose it is, and it is only in ACTOR_ORDER while it lasts.
+;   The sword is out for SWORD_TIME frames, follows the hero and ignores the ground.  ATTACK_TIME counts those and then
+;   the SWORD_PAUSE frames before the next one.  The hero can walk meanwhile, but not turn.
+;   Whoever it touches is gone until the area is entered again.
+;-------------------------------------------------------------------------------
+
+SWORD_TIME  = 10
+SWORD_PAUSE = 12
+; How far the sword's sprite is from the hero's, in ACTOR_X's and ACTOR_Y's units ...
+SWORD_X = 5
+SWORD_Y = 9
+; ... and how far from somebody else's it still hits.
+SWORD_REACH_X = 3
+SWORD_REACH_Y = 7
+!if ACTOR_Y_LIMIT + SWORD_Y > 255 {
+    !error "the sword leaves the byte of ACTOR_Y"
+}
+
+!macro hero_attack {
+    lda ATTACK_TIME
+    beq .idle
+    sec
+    sbc #1
+    sta ATTACK_TIME
+    cmp #SWORD_PAUSE
+    bcc .idle
+    bne .follow
+    ldy ALIVE               ; put it away
+    ldx #ATTACKS
+-
+    dey
+    txa
+    cmp ACTOR_ORDER, y
+    bne -                   ; it is there
+    jsr remove_actor
+
+.idle
+    ; ---- where the hero looks: the same way as long as the stick has it, which matters on a diagonal ----
+    lda STICK
+    and #%00001111
+    beq .faced              ; standing still changes nothing
+    tay
+    and ACTOR_FACING
+    bne .faced
+    lda facing, y
+    sta ACTOR_FACING
+.faced
+    lda ATTACK_TIME
+    bne .no_sword
+    lda STICK
+    and #STICK_FIRE
+    bne .draw
+.no_sword
+    jmp .done
+
+.draw
+    +set SWORD_TIME + SWORD_PAUSE, ATTACK_TIME
+    ldy ACTOR_FACING
+    lda sword_frame, y
+    sta ACTOR_FRAME + ATTACKS
+    ldy ALIVE               ; at the end of the order, the sort takes it from there
+    ldx #ATTACKS
+    stx ACTOR_ORDER, y
+    inc ALIVE
+
+.follow
+    ldy ACTOR_FACING
+    lda ACTOR_X_ODD
+    sta ACTOR_X_ODD + ATTACKS
+    lda ACTOR_X             ; may leave the area at the left, and the byte: everything that reads it counts modulo 256
+    clc
+    adc sword_x, y
+    sta ACTOR_X + ATTACKS
+    lda ACTOR_Y             ; must not, because the order is by y
+    cpy #DIR_U
+    bne +
+    sbc #SWORD_Y            ; the carry is set
+    bcs .y_set
+    lda #0
+    beq .y_set              ; always
++
+    cpy #DIR_D
+    bne .y_set
+    clc
+    adc #SWORD_Y
+    cmp #ACTOR_Y_LIMIT
+    bcc .y_set
+    lda #ACTOR_Y_LIMIT
+.y_set
+    sta ACTOR_Y + ATTACKS
+
+    ; ---- whom does it hit? ----
+    ldy ALIVE               ; from the end, because who is removed moves those behind up
+.next
+    dey
+    bmi .done
+    ldx ACTOR_ORDER, y
+    beq .next               ; the hero
+    cpx #ATTACKS
+    bcs .next
+    lda ACTOR_X, x
+    sec
+    sbc ACTOR_X + ATTACKS
+    clc
+    adc #SWORD_REACH_X
+    cmp #2*SWORD_REACH_X + 1
+    bcs .next
+    lda ACTOR_Y, x
+    sec
+    sbc ACTOR_Y + ATTACKS
+    clc
+    adc #SWORD_REACH_Y
+    cmp #2*SWORD_REACH_Y + 1
+    bcs .next
+    jsr remove_actor
+    jmp .next
+.done
+}
+
+!macro attack_routines {
+; take who is at position y out of the order; keeps y
+remove_actor !zone {
+    sty .position
+-
+    iny
+    cpy ALIVE
+    bcs +
+    ldx ACTOR_ORDER, y
+    stx ACTOR_ORDER-1, y
+    bcc -                   ; always
++
+    dec ALIVE
+.position = *+1
+    ldy #0
+    rts
+}
+
+; by the stick's DIR_* bits: which of them to face
+facing
+    !by 0, DIR_U, DIR_D, DIR_U, DIR_L, DIR_L, DIR_L, DIR_L, DIR_R, DIR_R, DIR_R, DIR_R, DIR_L, DIR_L, DIR_L, DIR_L
+; by ACTOR_FACING
+sword_frame
+    !by 0, HERO_SWORD_UP_FRAME, HERO_SWORD_DOWN_FRAME, 0, HERO_SWORD_LEFT_FRAME, 0, 0, 0, HERO_SWORD_RIGHT_FRAME
+sword_x
+    !by 0, 0, 0, 0, <(-SWORD_X), 0, 0, 0, SWORD_X
+}
+
+;-------------------------------------------------------------------------------
 ;   +load_actors: everybody at their place, on entering the area
 ;-------------------------------------------------------------------------------
 
 !macro load_actors {
+    ; the hero's sword stays where +hero_attack puts it: the main loop does not move what has no speed
+    lda #0
+    sta ATTACK_TIME
+    sta ACTOR_SPEED + ATTACKS
+    sta ACTOR_ROUTINE_HI + ATTACKS
+    +set DIR_D, ACTOR_FACING
+    +set HERO_SWORD_UP_COLOR_A, ACTOR_COLOR_A + ATTACKS
+    +set HERO_SWORD_UP_COLOR_B, ACTOR_COLOR_B + ATTACKS
+
     ldx #PLACED
     stx ALIVE
     inc ALIVE               ; and the hero

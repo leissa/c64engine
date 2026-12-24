@@ -3,7 +3,7 @@
  "tileset": "forest",
  "actors": [
   {"type": "wanderer", "x": 190, "y": 30, "dir": "R"},
-  {"type": "box4", "x": 200, "y": 38, "dir": ""},
+  {"type": "box11", "x": 200, "y": 38, "dir": ""},
   {"type": "box6", "x": 230, "y": 46, "dir": "R"},
   {"type": "box8", "x": 290, "y": 54, "dir": "U"},
   {"type": "ghost", "x": 275, "y": 88, "dir": "UL"},
@@ -13,9 +13,9 @@
   {"type": "box10", "x": 323, "y": 93, "dir": "R"},
   {"type": "box14", "x": 45, "y": 157, "dir": "D"},
   {"type": "wanderer", "x": 324, "y": 129, "dir": "U"},
-  {"type": "box5", "x": 220, "y": 162, "dir": "L"},
+  {"type": "box12", "x": 220, "y": 162, "dir": "L"},
   {"type": "box7", "x": 290, "y": 164, "dir": "U"},
-  {"type": "box4", "x": 11, "y": 192, "dir": "D"},
+  {"type": "box11", "x": 11, "y": 192, "dir": "D"},
   {"type": "ghost", "x": 361, "y": 202, "dir": "R"}
  ]
 }

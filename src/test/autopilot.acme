@@ -87,6 +87,7 @@ AUTOPILOT_IDX = *+1
 
 ; joystick bits, active low: 0=up 1=down 2=left 3=right 4=fire
 AUTOPILOT_NONE = %11111111
+AUTOPILOT_FIRE = %11101111; to be anded
 AUTOPILOT_U    = %11111110
 AUTOPILOT_D    = %11111101
 AUTOPILOT_L    = %11111011
@@ -95,10 +96,9 @@ AUTOPILOT_DR   = %11110101
 AUTOPILOT_UL   = %11111010
 
 !macro autopilot_table {
-    ; 000-031 pure right
-    !for .i, 0, 31 { !by AUTOPILOT_R }
-    ; 032-063 pure down
-    !for .i, 0, 31 { !by AUTOPILOT_D }
+    ; 000-031 pure right, 032-063 pure down, both with the sword
+    !for .i, 0, 31 { !by AUTOPILOT_R & AUTOPILOT_FIRE }
+    !for .i, 0, 31 { !by AUTOPILOT_D & AUTOPILOT_FIRE }
     ; 064-095 diagonal, both copies at once, and back to the start: the camera follows the hero, and in a corner the
     ; reversals below would move the hero but not the picture
     !for .i, 0, 31 { !by AUTOPILOT_UL }
