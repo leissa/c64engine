@@ -4,7 +4,7 @@
  "actors": [
   {"type": "wanderer", "x": 190, "y": 30, "dir": "R"},
   {"type": "box11", "x": 200, "y": 38, "dir": ""},
-  {"type": "box6", "x": 230, "y": 46, "dir": "R"},
+  {"type": "box16", "x": 230, "y": 46, "dir": "R"},
   {"type": "box8", "x": 290, "y": 54, "dir": "U"},
   {"type": "ghost", "x": 275, "y": 88, "dir": "UL"},
   {"type": "box9", "x": 42, "y": 49, "dir": "L"},

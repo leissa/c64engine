@@ -5,7 +5,7 @@
 wanderer   hero.1   -            -           1/2    walk
 box11      test.11  PURPLE       DARK_GREY   1      walk
 box12      test.12  GREEN        LIGHT_RED   1/4    walk
-box6       test.6   BLUE         BROWN       3/4    patrol
+box16      test.16  BLUE         BROWN       3/4    patrol
 box7       test.7   YELLOW       ORANGE      1/2    walk
 box8       test.8   ORANGE       YELLOW      1/4    walk
 box9       test.9   BROWN        BLUE        3/4    walk

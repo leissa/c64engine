@@ -249,10 +249,10 @@ A free tile is 0, so test the char bits before the kind.
 
 **The actors do not read it but `GROUND_MAP`**, a byte per char of the area (6k at `$5000`) that `build_ground` makes out of
 `map.bin` and `ground.bin` at start-up, in about a third of a second. It has to run again whenever either changes.
-Its bits say whether this char, this or the one to the right, and this or the one below stop actors, so a box of one char
+Its lower three bits say whether this char, this or the one to the right, and this or the one below stop actors, so a box of one char
 finds out about whatever side it moves to with one look, wherever it stands. Looking up map, tile and bit each time was up to 450
 cycles for one actor.
-Walls and water stop alike, `GROUND_HURTS` stops nobody and does nothing yet.
+Walls and water stop actors alike; `GROUND_SOLID`, the fourth bit, is a wall only, for missiles. `GROUND_HURTS` stops nobody and does nothing yet.
 
 The main loop's movement code calls `row_ahead`/`col_ahead`, the same for the hero and everybody else, and only when the foot
 box (`FOOT_*`, one char) is flush with the chars and about to enter new ones, every fourth step.
@@ -409,10 +409,15 @@ average and nothing in the worst frame, where everybody is near.
 **An attack is an entry in the same tables**: actor _n_'s is number `ATTACKS`+_n_, so the owner is known from the number and there
 is nothing to allocate. It is in `ACTOR_ORDER` only while it lasts, which is what makes it sorted and shown like an actor;
 `ALIVE` counts both, and taking a number out of the order (`remove_actor`) is all it takes to die until the area is entered
-again. So far only the hero attacks, `+hero_attack`: the sword has no speed, so the main loop leaves it where it is put,
-beside the hero and whatever the ground. `ATTACK_TIME` is the time it is out plus the pause after it.
-Its x may leave the area at the left and wrap, which the modulo 256 compares take; its y may not, the order is by y.
-`make regress` swings it in the first 64 frames of the script.
+again. So far only the hero attacks, `+hero_attack`. An attack has no `ACTOR_SPEED`, so the main loop leaves it where that puts it.
+
+- The sword stays beside the hero, whatever the ground. Its x may leave the area at the left and wrap, which the modulo 256
+  compares take; its y may not, the order is by y.
+- The missile starts at the hero's own position and flies 4 pixels a frame until it hits somebody or a `GROUND_SOLID` char, or
+  leaves the picture. It looks at the char under the middle of its foot box, not of its picture, so it can fly where the hero can walk.
+- `HERO_WEAPON` says which one fire gives; the space bar switches it, and `show_weapon` colours the two panel slots.
+
+`make regress` swings the sword in the first 64 frames of the script and shoots in the 32 after them.
 
 **The types are `assets/actors.types`**, a text table for all areas, edited by hand; `tools/c64actor.py` describes its
 columns and exports it as `types.acme`. Areas name types, so rows can move; the engine's numbers are the row's.
@@ -985,7 +990,7 @@ acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o build/ap.prg src
 
 **Run it for 800M cycles**, about 40,000 frames: the worst frames are rare. With 18 slots 200M cycles read 11 and 400M read 1.
 With the `demo` area's 15 actors, a `CLIP_BUDGET` of 24 and 800M cycles it is between 60 and 64, about 3900 cycles;
-with the sword swinging all the time and killing nobody between 44 and 48.
+with the hero attacking all the time and killing nobody between 44 and 48 for the sword, 40 and 44 for the missile.
 What decides it is how many actors are in the picture, so it depends on the area: with 16
 actors always near the camera it was 12, about 780 cycles.
 Nothing has to fit the rare worst frame: a late one only skips a game step. It matters when frames are late regularly.

@@ -106,11 +106,17 @@ SPRITE_LIST_FRAME   = SPRITE_LISTS + 4*SPRITES
     +panel_content 1, $02, $00
     +panel_content 2, $02, $00
     +panel_content 3, $07, $02
-    +panel_content 4, $01, $04
-    +panel_content 5, $01, $04
+    ; the weapons, see show_weapon in actors.acme
+    +panel_content PANEL_SWORD, PANEL_CHOSEN, HERO_SWORD_UP_FRAME - SPRITE_FRAMES_BASE
+    +panel_content PANEL_MISSILE, PANEL_OTHER, HERO_MISSILE_FRAME - SPRITE_FRAMES_BASE
     +panel_content 6, $0d, $06
     +panel_content 7, $0d, $06
 }
+
+PANEL_SWORD   = 4
+PANEL_MISSILE = 5
+PANEL_CHOSEN  = WHITE
+PANEL_OTHER   = DARK_GREY
 
 PANEL_STRIDE = 10
 !macro panel_content .i, .color, .frame {

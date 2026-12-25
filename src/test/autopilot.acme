@@ -85,9 +85,10 @@ AUTOPILOT_IDX = *+1
 ;   against SONG_DATA: engine.acme places it at AUTOPILOT_TBL, see lib/mem.acme.
 ;-------------------------------------------------------------------------------
 
-; joystick bits, active low: 0=up 1=down 2=left 3=right 4=fire
+; joystick bits, active low: 0=up 1=down 2=left 3=right 4=fire 5=the other weapon
 AUTOPILOT_NONE = %11111111
 AUTOPILOT_FIRE = %11101111; to be anded
+AUTOPILOT_SWITCH = %11011111
 AUTOPILOT_U    = %11111110
 AUTOPILOT_D    = %11111101
 AUTOPILOT_L    = %11111011
@@ -101,7 +102,9 @@ AUTOPILOT_UL   = %11111010
     !for .i, 0, 31 { !by AUTOPILOT_D & AUTOPILOT_FIRE }
     ; 064-095 diagonal, both copies at once, and back to the start: the camera follows the hero, and in a corner the
     ; reversals below would move the hero but not the picture
-    !for .i, 0, 31 { !by AUTOPILOT_UL }
+    ; ... and with missiles
+    !by AUTOPILOT_UL & AUTOPILOT_SWITCH
+    !for .i, 1, 31 { !by AUTOPILOT_UL & AUTOPILOT_FIRE }
     ; 096-127 reverse every frame
     !for .i, 0, 15 { !by AUTOPILOT_D, AUTOPILOT_U }
     ; 128-159 reverse every 2 frames

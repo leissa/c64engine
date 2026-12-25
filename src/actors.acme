@@ -103,7 +103,8 @@ DIR_U = %0001
 DIR_D = %0010
 DIR_L = %0100
 DIR_R = %1000
-STICK_FIRE = %00010000      ; in STICK only
+STICK_FIRE   = %00010000    ; in STICK only
+STICK_SWITCH = %00100000    ; the space bar
 
 ; An actor moves one unit in every frame whose bit is set in its ACTOR_SPEED: 2 pixels, 100 a second.
 SPEED_FULL    = %11111111
@@ -288,11 +289,21 @@ MAIN_LOOP
 !ifdef AUTOPILOT {
     +stick_autopilot
 } else {
+    lda #%01111111          ; keyboard row 7, where the space bar is column 4
+    sta CIA1_DATA_PORT_A
+    lda CIA1_DATA_PORT_B
+    asl
+    ora #STICK_SWITCH XOR $ff
+    ldx #%11111111          ; no row, or the keyboard gets mixed up with the stick
+    stx CIA1_DATA_PORT_A
+    sta STICK
     lda CIA1_DATA_PORT_A
+    ora #STICK_SWITCH
+    and STICK
 }
 }
-    eor #%00011111          ; active low
-    and #%00011111
+    eor #%00111111          ; active low
+    and #%00111111
     sta STICK
     and #%00001111
     sta ACTOR_DIR           ; actor 0 is the hero
@@ -547,44 +558,78 @@ act_patrol !zone {
 }
 
 ;-------------------------------------------------------------------------------
-;   +hero_attack: the sword
+;   +hero_attack: the sword and the missile
 ;
 ;   An attack is an entry in the actors' tables like any other, so it is sorted and shown like one: actor n's is number
-;   ATTACKS+n, which says whose it is, and it is only in ACTOR_ORDER while it lasts.
-;   The sword is out for SWORD_TIME frames, follows the hero and ignores the ground.  ATTACK_TIME counts those and then
-;   the SWORD_PAUSE frames before the next one.  The hero can walk meanwhile, but not turn.
+;   ATTACKS+n, which says whose it is, and it is only in ACTOR_ORDER while it lasts.  So everybody has one at a time.
 ;   Whoever it touches is gone until the area is entered again.
+;
+;   sword     out for SWORD_TIME frames, follows the hero and ignores the ground.  The hero can walk meanwhile, but not
+;             turn.
+;   missile   flies straight on until it hits somebody or a wall, or leaves the picture or the area.  Water does not
+;             stop it.
+;
+;   ATTACK_TIME is 0 when the hero can attack, MISSILE_FLIES, or the frames that are left: of the sword, and then in both
+;   cases of the pause after the attack.
 ;-------------------------------------------------------------------------------
 
-SWORD_TIME  = 10
-SWORD_PAUSE = 12
+; HERO_WEAPON
+WEAPON_SWORD   = 0
+WEAPON_MISSILE = 1
+
+SWORD_TIME    = 10
+ATTACK_PAUSE  = 12
+MISSILE_FLIES = $80
+!if SWORD_TIME + ATTACK_PAUSE >= MISSILE_FLIES {
+    !error "MISSILE_FLIES has to be the only ATTACK_TIME with bit 7"
+}
 ; How far the sword's sprite is from the hero's, in ACTOR_X's and ACTOR_Y's units ...
 SWORD_X = 5
 SWORD_Y = 9
-; ... and how far from somebody else's it still hits.
-SWORD_REACH_X = 3
-SWORD_REACH_Y = 7
+; ... and how far an attack's may be from somebody else's and still hit.
+ATTACK_REACH_X = 3
+ATTACK_REACH_Y = 7
 !if ACTOR_Y_LIMIT + SWORD_Y > 255 {
     !error "the sword leaves the byte of ACTOR_Y"
 }
+; What the missile flies in a frame, twice as fast as the hero walks: one of ACTOR_X's units, and as far down or up.  Less
+; than a char, or it would miss walls.
+MISSILE_STEP = 2
+!if ACTOR_Y_LIMIT >= 256 - MISSILE_STEP or ACTOR_X_LIMIT >= 255 {
+    !error "a missile leaving the area at the top or left looks as if it were still inside"
+}
 
 !macro hero_attack {
+    ; ---- the other weapon, once whenever the key goes down ----
+    lda STICK
+    and #STICK_SWITCH
+    tax
+.was_down = *+1
+    eor #0
+    stx .was_down
+    beq .same_weapon        ; no change
+    txa
+    beq .same_weapon        ; released
+    lda HERO_WEAPON
+    eor #WEAPON_SWORD XOR WEAPON_MISSILE
+    sta HERO_WEAPON
+    jsr show_weapon
+.same_weapon
+
     lda ATTACK_TIME
     beq .idle
+    bpl +
+    jmp .fly
++
     sec
     sbc #1
     sta ATTACK_TIME
-    cmp #SWORD_PAUSE
+    cmp #ATTACK_PAUSE
     bcc .idle
-    bne .follow
-    ldy ALIVE               ; put it away
-    ldx #ATTACKS
--
-    dey
-    txa
-    cmp ACTOR_ORDER, y
-    bne -                   ; it is there
-    jsr remove_actor
+    beq +
+    jmp .follow
++
+    jsr end_attack
 
 .idle
     ; ---- where the hero looks: the same way as long as the stick has it, which matters on a diagonal ----
@@ -598,23 +643,115 @@ SWORD_REACH_Y = 7
     sta ACTOR_FACING
 .faced
     lda ATTACK_TIME
-    bne .no_sword
+    bne .not_now
     lda STICK
     and #STICK_FIRE
-    bne .draw
-.no_sword
+    bne .attack
+.not_now
     jmp .done
 
-.draw
-    +set SWORD_TIME + SWORD_PAUSE, ATTACK_TIME
-    ldy ACTOR_FACING
-    lda sword_frame, y
-    sta ACTOR_FRAME + ATTACKS
+.attack
     ldy ALIVE               ; at the end of the order, the sort takes it from there
     ldx #ATTACKS
     stx ACTOR_ORDER, y
     inc ALIVE
+    ldy ACTOR_FACING
+    lda HERO_WEAPON
+    bne +
+    jmp .draw_sword
++
 
+    ; ---- the missile: it starts where the hero is, so that there is no wall it can skip ----
+    +set MISSILE_FLIES, ATTACK_TIME
+    sty ACTOR_DIR + ATTACKS
+    +set HERO_MISSILE_FRAME, ACTOR_FRAME + ATTACKS
+    +set HERO_MISSILE_COLOR_A, ACTOR_COLOR_A + ATTACKS
+    +set HERO_MISSILE_COLOR_B, ACTOR_COLOR_B + ATTACKS
+    +copy ACTOR_X, ACTOR_X + ATTACKS
+    +copy ACTOR_X_ODD, ACTOR_X_ODD + ATTACKS
+    +copy ACTOR_Y, ACTOR_Y + ATTACKS
+.fly
+    lda ACTOR_DIR + ATTACKS
+    lsr
+    bcs .fly_up
+    lsr
+    bcs .fly_down
+    lsr
+    bcs .fly_left
+    inc ACTOR_X + ATTACKS
+    bne .flown              ; always
+.fly_left
+    dec ACTOR_X + ATTACKS
+    jmp .flown
+.fly_up
+    lda ACTOR_Y + ATTACKS
+    sbc #MISSILE_STEP       ; the carry is set
+    jmp +
+.fly_down
+    lda ACTOR_Y + ATTACKS
+    clc
+    adc #MISSILE_STEP
++
+    cmp #ACTOR_Y_LIMIT + 1  ; also what is less than 0
+    bcs .fly_end
+    sta ACTOR_Y + ATTACKS
+.flown
+    lda ACTOR_X + ATTACKS
+    cmp #ACTOR_X_LIMIT + 1
+    bcs .fly_end
+    ; still in the picture?  The same tests as in +write_sprite_list
+    lda CAMERA_X
+    lsr
+    sta .camera
+    lda ACTOR_X + ATTACKS
+    sec
+.camera = *+1
+    sbc #0
+    clc
+    adc #SEEN_LEFT
+    cmp #SEEN_COLS
+    bcs .fly_end
+    lda ACTOR_Y + ATTACKS
+    sec
+    sbc CAMERA_Y
+    sec
+    sbc #<SEEN_TOP
+    cmp #SEEN_ROWS
+    bcs .fly_end
+    ; the wall is looked for under the middle of the foot box, so where the hero can walk a missile can fly
+    lda ACTOR_Y + ATTACKS
+    clc
+    adc #FOOT_Y + FOOT_SIZE/2
+    lsr
+    lsr
+    tay
+    lda ground_row_lo, y
+    sta GROUND_ROW
+    lda ground_row_hi, y
+    sta GROUND_ROW+1
+    lda ACTOR_X + ATTACKS
+    clc
+    adc #(FOOT_X + FOOT_SIZE/2) / 2
+    lsr
+    tay
+    lda (GROUND_ROW), y
+    and #GROUND_SOLID
+    bne .fly_end
+    jsr attack_hits
+    bne .fly_end
+    jmp .idle
+.fly_end
+    jsr end_attack
+    +set ATTACK_PAUSE, ATTACK_TIME  ; and one off next frame, which is why this is not taken for a sword's
+    jmp .idle
+
+    ; ---- the sword ----
+.draw_sword
+    +set SWORD_TIME + ATTACK_PAUSE, ATTACK_TIME
+    lda sword_frame, y
+    sta ACTOR_FRAME + ATTACKS
+    +set HERO_SWORD_UP_COLOR_A, ACTOR_COLOR_A + ATTACKS
+    +set HERO_SWORD_UP_COLOR_B, ACTOR_COLOR_B + ATTACKS
 .follow
     ldy ACTOR_FACING
     lda ACTOR_X_ODD
@@ -640,8 +777,15 @@ SWORD_REACH_Y = 7
     lda #ACTOR_Y_LIMIT
 .y_set
     sta ACTOR_Y + ATTACKS
+    jsr attack_hits
+.done
+}
 
-    ; ---- whom does it hit? ----
+!macro attack_routines {
+; Take everybody the hero's attack touches out of the order; returns whether there was anybody, with the flags set for it.
+attack_hits !zone {
+    lda #0
+    sta .hit
     ldy ALIVE               ; from the end, because who is removed moves those behind up
 .next
     dey
@@ -654,22 +798,37 @@ SWORD_REACH_Y = 7
     sec
     sbc ACTOR_X + ATTACKS
     clc
-    adc #SWORD_REACH_X
-    cmp #2*SWORD_REACH_X + 1
+    adc #ATTACK_REACH_X
+    cmp #2*ATTACK_REACH_X + 1
     bcs .next
     lda ACTOR_Y, x
     sec
     sbc ACTOR_Y + ATTACKS
     clc
-    adc #SWORD_REACH_Y
-    cmp #2*SWORD_REACH_Y + 1
+    adc #ATTACK_REACH_Y
+    cmp #2*ATTACK_REACH_Y + 1
     bcs .next
     jsr remove_actor
-    jmp .next
+    +set 1, .hit
+    bne .next               ; always
 .done
+.hit = *+1
+    lda #0
+    rts
 }
 
-!macro attack_routines {
+; the hero's attack is over
+end_attack !zone {
+    ldy ALIVE
+    ldx #ATTACKS
+-
+    dey
+    txa
+    cmp ACTOR_ORDER, y
+    bne -                   ; it is there
+    ; and on in remove_actor
+}
+
 ; take who is at position y out of the order; keeps y
 remove_actor !zone {
     sty .position
@@ -684,6 +843,20 @@ remove_actor !zone {
     dec ALIVE
 .position = *+1
     ldy #0
+    rts
+}
+
+; HERO_WEAPON in the panel
+show_weapon !zone {
+    ldx #PANEL_CHOSEN
+    ldy #PANEL_OTHER
+    lda HERO_WEAPON
+    beq +
+    ldx #PANEL_OTHER
+    ldy #PANEL_CHOSEN
++
+    stx PANEL_COLOR + PANEL_SWORD*PANEL_STRIDE
+    sty PANEL_COLOR + PANEL_MISSILE*PANEL_STRIDE
     rts
 }
 
@@ -702,14 +875,13 @@ sword_x
 ;-------------------------------------------------------------------------------
 
 !macro load_actors {
-    ; the hero's sword stays where +hero_attack puts it: the main loop does not move what has no speed
+    ; the hero's attack stays where +hero_attack puts it: the main loop does not move what has no speed
     lda #0
     sta ATTACK_TIME
     sta ACTOR_SPEED + ATTACKS
     sta ACTOR_ROUTINE_HI + ATTACKS
+    sta HERO_WEAPON         ; WEAPON_SWORD, as the panel has it
     +set DIR_D, ACTOR_FACING
-    +set HERO_SWORD_UP_COLOR_A, ACTOR_COLOR_A + ATTACKS
-    +set HERO_SWORD_UP_COLOR_B, ACTOR_COLOR_B + ATTACKS
 
     ldx #PLACED
     stx ALIVE
@@ -1199,13 +1371,14 @@ draw_clip_frame
 ;
 ;   GROUND_MAP has a byte for every char of the area, which build_ground makes out of the map and TILE_GROUND.
 ;   Its bits are GROUND_ONE, this char stops actors, GROUND_RIGHT, this one or the one right of it does, and GROUND_BELOW,
-;   this one or the one below.  The foot box is one char large, so whatever side it moves to it comes to one new char or
+;   this one or the one below; GROUND_SOLID, this char stops missiles, is only there for walls.  The foot box is one char large, so whatever side it moves to it comes to one new char or
 ;   to two next to each other, and either is one look at the map.
 ;-------------------------------------------------------------------------------
 
 GROUND_ONE   = %0001
 GROUND_RIGHT = %0010
 GROUND_BELOW = %0100
+GROUND_SOLID = %1000
 GROUND_COLS  = AREA_COLS*TILE_COLS
 GROUND_ROWS  = AREA_ROWS*TILE_ROWS
 !ifndef GROUND_LOOKS {              ; -D-overridable so it can be swept
@@ -1348,7 +1521,7 @@ ground_row_hi
 build_ground !zone {
 .UPPER = GROUND_ROW         ; the two char rows of the tile row
 .LOWER = GROUND_ROW+2
-    ; first only GROUND_ONE
+    ; first only GROUND_ONE and GROUND_SOLID
     +set16 GROUND_MAP, .UPPER
     +set16 GROUND_MAP + GROUND_COLS, .LOWER
     +set16 TILE_MAP, .map
@@ -1366,10 +1539,17 @@ build_ground !zone {
     lda #0                  ; GROUND_HURTS stops nobody
 +
     sta .bits
+    ldx #GROUND_ONE + GROUND_SOLID
+    and #GROUND_WATER
+    beq +
+    ldx #GROUND_ONE
++
     !for .i, 1, TILE_COLS {
         lda #0
         lsr .bits
-        rol
+        bcc +
+        txa
++
         sta (.UPPER), y
         iny
     }
@@ -1377,7 +1557,9 @@ build_ground !zone {
     !for .i, 1, TILE_COLS {
         lda #0
         lsr .bits
-        rol
+        bcc +
+        txa
++
         sta (.LOWER), y
         iny
     }
@@ -1394,9 +1576,11 @@ build_ground !zone {
     }
     lda .map+1
     cmp #>(TILE_MAP + AREA_COLS*AREA_ROWS)
-    bne .tile_row
+    beq +
+    jmp .tile_row
++
 
-    ; Then the neighbours, which still have nothing but GROUND_ONE because they come later.  The ones of the last column
+    ; Then the neighbours, which still have nothing but these two because they come later.  The ones of the last column
     ; and row are not in the area, and nobody asks for them: a box across two chars never starts there.
     ldx #>GROUND_MAP
     stx .here+1
@@ -1410,7 +1594,7 @@ build_ground !zone {
 .here = *+1
     lda GROUND_MAP, x
     beq +
-    lda #GROUND_ONE + GROUND_RIGHT + GROUND_BELOW
+    ora #GROUND_ONE + GROUND_RIGHT + GROUND_BELOW
     bne .store              ; always
 +
 .below = *+1
@@ -1419,6 +1603,7 @@ build_ground !zone {
 .beside = *+1
     ora GROUND_MAP + 1, x
     asl
+    and #GROUND_RIGHT + GROUND_BELOW        ; without their GROUND_SOLID
 .store
 .there = *+1
     sta GROUND_MAP, x

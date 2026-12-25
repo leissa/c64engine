@@ -4,7 +4,7 @@ PLACED = 15
 !macro placed_table .field {
     +placed .field, 190, 30, ACTOR_TYPE_WANDERER, DIR_R
     +placed .field, 200, 38, ACTOR_TYPE_BOX11, 0
-    +placed .field, 230, 46, ACTOR_TYPE_BOX6, DIR_R
+    +placed .field, 230, 46, ACTOR_TYPE_BOX16, DIR_R
     +placed .field, 290, 54, ACTOR_TYPE_BOX8, DIR_U
     +placed .field, 275, 88, ACTOR_TYPE_GHOST, DIR_U + DIR_L
     +placed .field, 42, 49, ACTOR_TYPE_BOX9, DIR_L

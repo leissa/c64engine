@@ -68,7 +68,7 @@ ROW_COPY               = $2e ; frames left in the row copy in flight, 0 = none
 SCROLL_LAST_VERTICAL   = $2f ; direction the last vertical scroll went, so a reversal can be spotted
 SCROLL_LAST_HORIZONTAL = $30 ; ... and the same for the horizontal axis
 SPRITE_COUNTER         = $31 ; display list position the multiplexer resumes its next irq at
-STICK                  = $32 ; the joystick, active high: DIR_* and STICK_FIRE
+STICK                  = $32 ; the joystick, active high: DIR_*, STICK_FIRE and STICK_SWITCH
 ; A zero page copy of config.acme's CTRL_Y_INVALID.
 ; The cycle exact code reads it instead of the immediate to spend one more cycle.
 CTRL_Y_INVALID_COPY    = $33
@@ -84,7 +84,8 @@ AGSP_MARK              = $3a ; -DAGSP_LIMIT only: raster line the AGSP region en
 ; In units of 2 pixels, which is what makes a byte per axis enough; see CAMERA_X_MAX in config.acme.
 CAMERA_X               = $3b
 CAMERA_Y               = $3c
-;                        $3d - $3f free
+HERO_WEAPON            = $3d ; WEAPON_*, what fire does
+;                        $3e - $3f free
 
 ; The actors, indexed by actor 0..ACTORS-1, 0 is the hero; the rest of their tables is at ACTOR_FRAME.
 ACTORS          = 16; at most ATTACKS; each one costs main loop time, see "Measuring the main loop" in CLAUDE.md
