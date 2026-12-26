@@ -44,7 +44,8 @@ It shows up in the EasyFlash 3 menu as `Rasterfahndung`; override with `make CAR
 make run
 ```
 
-Use joystick in port 2 to run the demo; fire attacks, and whoever is hit is gone.
+Use joystick in port 2 to run the demo; fire attacks, and touching an enemy hurts.
+Who is hit blinks and loses hit points; the hero starts over when there are none left, everybody else is gone.
 The space bar switches between the sword and a missile, which walls stop and water does not; the panel shows which one it is.
 Hold `RUN/STOP` while the machine resets to switch the cartridge off and drop to BASIC.
 
@@ -248,9 +249,9 @@ An area holds up to 15 of them besides the hero.
 Tatort reads it at start-up, so restart it after a change.
 
 ```
-# name     sprite   %10     overlay     speed  routine
-wanderer   hero.1   -       -           1/2    walk
-ghost      hero.1   WHITE   LIGHT_BLUE  3/4    patrol
+# name     sprite   %10     overlay     speed  routine  hp   attack  defence
+wanderer   hero.1   -       -           1/2    walk     10   0       0
+ghost      hero.1   WHITE   LIGHT_BLUE  3/4    patrol   20   9       2
 ```
 
 - `name`: lower case letters, digits and `_`.
@@ -261,6 +262,11 @@ ghost      hero.1   WHITE   LIGHT_BLUE  3/4    patrol
 - `speed`: `1`, `3/4`, `1/2` or `1/4` of the hero's, which is 2 pixels a frame.
 - `routine`: what steers it.
   `walk` goes straight on and turns round at walls, water and the area's edge; `patrol` walks in a square.
+- `hp`: hit points, 1 to 255.
+- `attack`, `defence`: 0 to 99.
+  A hit costs the attacker's attack less the victim's defence, plus 0 to 3 at random, and at least 1.
+  Somebody with an attack of 0 is harmless to touch.
+  The hero's own values and those of the weapons are constants in `src/actors.acme`, `HERO_*_INIT` and `*_ATTACK`.
 
 A new routine is a label `act_<name>` in `src/actors.acme`, next to `act_patrol`.
 It is called once a frame for every actor of the type, with the actor in `x`, and sets `ACTOR_DIR`; the main loop

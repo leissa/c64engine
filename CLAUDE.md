@@ -402,7 +402,7 @@ The conversion's offsets, `SCREEN_OFFSET_X`/`_Y`, derive from the camera's calib
 Slow actors do not move every frame: `ACTOR_SPEED` is a pattern of 8 frames.
 
 **An area has the hero and up to 15 others**, `PLACED_MAX` = `ACTORS`-1, villagers included. Actor 0 is the hero, actor _n_ is
-row _n_-1 of the area's table, and `+load_actors` fills the tables from it at start-up; there is no spawning after that.
+row _n_-1 of the area's table, and `load_actors` fills the tables from it at start-up and when the hero starts over; there is no spawning in between.
 **All of them move all the time**, wherever the camera is. Letting those far away sleep was tried: it saved 800 of 1650 cycles on
 average and nothing in the worst frame, where everybody is near.
 
@@ -418,6 +418,17 @@ again. So far only the hero attacks, `+hero_attack`. An attack has no `ACTOR_SPE
 - `HERO_WEAPON` says which one fire gives; the space bar switches it, and `show_weapon` colours the two panel slots.
 
 `make regress` swings the sword in the first 64 frames of the script and shoots in the 32 after them.
+
+**The mechanics are to be those of a small RPG**, with levels and feats later, so nothing dies of one hit: `ACTOR_HP`, `ACTOR_ATTACK` and
+`ACTOR_DEFENCE`, from the types or `HERO_*_INIT`, and `hurt_actor` is the one place that does the sum. An attack's `ACTOR_ATTACK` is its
+owner's plus the weapon's, set when it starts. `ACTOR_HURT` counts the frames somebody blinks and cannot be hurt again; it has
+to cover the time a sword is out, or that hits in every frame.
+
+- Touching somebody whose attack is not 0 hurts the hero, `+touch_hero`, unless they are blinking.
+- At 0 the hero starts over: `load_actors`, and then `HERO_WAITS` ignores the stick until the camera, which can only go a step a
+  frame, is back there. That takes up to 4 seconds, and saves redrawing the screen.
+- With `SCRIPTED_STICK` the hero gets the hit points back instead, because the scripts have to scroll on.
+- `random` steps every frame and on every hit, from a fixed seed, so a scripted run always gives the same picture.
 
 **The types are `assets/actors.types`**, a text table for all areas, edited by hand; `tools/c64actor.py` describes its
 columns and exports it as `types.acme`. Areas name types, so rows can move; the engine's numbers are the row's.
@@ -990,7 +1001,8 @@ acme -DSYSTEM=64 -DSTICK_DIAGONALS=1 -DLOGIC_WASTE=10 -f cbm -o build/ap.prg src
 
 **Run it for 800M cycles**, about 40,000 frames: the worst frames are rare. With 18 slots 200M cycles read 11 and 400M read 1.
 With the `demo` area's 15 actors, a `CLIP_BUDGET` of 24 and 800M cycles it is between 60 and 64, about 3900 cycles;
-with the hero attacking all the time and killing nobody between 44 and 48 for the sword, 40 and 44 for the missile.
+with the hero attacking all the time and killing nobody between 44 and 48 for the sword, 40 and 44 for the missile,
+and between 24 and 28 since hits are counted and touches looked for.
 What decides it is how many actors are in the picture, so it depends on the area: with 16
 actors always near the camera it was 12, about 780 cycles.
 Nothing has to fit the rare worst frame: a late one only skips a game step. It matters when frames are late regularly.

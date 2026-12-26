@@ -9,6 +9,9 @@ Types are one text file for all areas, assets/actors.types, edited by hand: a ro
   overlay  the overlay's colour, or -
   speed    1, 3/4, 1/2 or 1/4 of the hero's
   routine  act_<routine> in src/actors.acme, which steers the actor; `walk` just goes on in its direction
+  hp       its hit points, 1-255
+  attack   what it does to the hero by touching them, 0-99, less the hero's defence; 0 for somebody harmless
+  defence  what it takes off every hit, 0-99
 
 Areas name the types they use, so rows can be moved and inserted freely; only renaming one means renaming it in the
 areas too.
@@ -35,7 +38,8 @@ from c64area import ROOT, FormatError
 TYPES_PATH = os.path.join(ROOT, "assets", "actors.types")
 EXPORT = "types.acme"
 
-FIELDS = ("name", "sprite", "%10", "overlay", "speed", "routine")
+FIELDS = ("name", "sprite", "%10", "overlay", "speed", "routine", "hp", "attack", "defence")
+STATS = {"hp": (1, 255), "attack": (0, 99), "defence": (0, 99)}
 SPEEDS = {"1": "SPEED_FULL", "3/4": "SPEED_3_4", "1/2": "SPEED_HALF", "1/4": "SPEED_QUARTER"}
 TEST = "test"                               # the "set" of the engine's test patterns
 CLEAR = 255                                 # a transparent pixel in picture()
@@ -50,6 +54,7 @@ class ActorType:
     colors: tuple                           # %10 and overlay, None where the sprite's own is used
     speed: str
     routine: str
+    stats: tuple                            # in the order of STATS
 
     def row(self):
         """The type's row in types.acme."""
@@ -57,7 +62,7 @@ class ActorType:
         a, b = (gfx.COLOR_NAMES[c] if c is not None else f"{self.label}_COLOR_{half}"
                 for c, half in zip(self.colors, "AB"))
         return (f"    +type .field, {frame}, {a}, {b}, {SPEEDS[self.speed]}, "
-                f"act_{self.routine}")
+                f"act_{self.routine}, {', '.join(map(str, self.stats))}")
 
     def picture(self, sets):
         """(21, 24) VIC colours, CLEAR where nothing is; None for a test pattern, which only the engine has."""
@@ -96,7 +101,7 @@ def load(sets, path=TYPES_PATH):
         where = f"{path}:{n}"
         if len(words) != len(FIELDS):
             raise FormatError(f"{where}: {len(words)} fields, a type has {len(FIELDS)}: {', '.join(FIELDS)}")
-        name, sprite, *colors, speed, routine = words
+        name, sprite, *colors, speed, routine, hp, attack, defence = words
         if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
             raise FormatError(f"{where}: {name!r} is not a name of lower case letters, digits and _")
         if name in out:
@@ -104,6 +109,11 @@ def load(sets, path=TYPES_PATH):
         for value, choices in ((speed, SPEEDS), (routine, known)):
             if value not in choices:
                 raise FormatError(f"{where}: {value!r} is not one of {', '.join(choices)}")
+        stats = []
+        for (what, (lo, hi)), value in zip(STATS.items(), (hp, attack, defence)):
+            if not re.fullmatch(r"[0-9]+", value) or not lo <= int(value) <= hi:
+                raise FormatError(f"{where}: {what} is {value!r}, not {lo}-{hi}")
+            stats.append(int(value))
         for c in colors:
             if c != "-" and c not in gfx.COLOR_NAMES:
                 raise FormatError(f"{where}: {c!r} is not a colour, nor -")
@@ -123,7 +133,7 @@ def load(sets, path=TYPES_PATH):
             slot, label = slots[0], labels[sprite_set][slots[0]]
         else:
             raise FormatError(f"{where}: there is no sprite set {sprite_set!r}")
-        out[name] = ActorType(name, sprite_set, slot, label, colors, speed, routine)
+        out[name] = ActorType(name, sprite_set, slot, label, colors, speed, routine, tuple(stats))
     if not out:
         raise FormatError(f"{path}: no types")
     return out

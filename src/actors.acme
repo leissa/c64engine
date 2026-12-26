@@ -6,7 +6,7 @@
 ; Data only goes one way: every frame the visible actors are written out as a new display list, and nothing reads a
 ; sprite back.
 ;
-; Actor 0 is the hero, actor n is row n-1 of the area's table, up to ACTORS-1 of them.  +load_actors makes them out of
+; Actor 0 is the hero, actor n is row n-1 of the area's table, up to ACTORS-1 of them.  load_actors makes them out of
 ; the table when the area is entered, and each keeps its number until then.
 ; All of them move all the time, wherever the camera is.
 ;
@@ -114,13 +114,16 @@ SPEED_QUARTER = %10001000
 
 ; Both tables are instantiated once per field, so that a row stays a row in the export and a column in memory.
 ; The actor types, a row each in types.acme:
-!macro type .field, .frame, .color_a, .color_b, .speed, .routine {
+!macro type .field, .frame, .color_a, .color_b, .speed, .routine, .hp, .attack, .defence {
     !if .field = 0 { !by .frame }
     !if .field = 1 { !by .color_a }
     !if .field = 2 { !by .color_b }
     !if .field = 3 { !by .speed }
     !if .field = 4 { !by <.routine }
     !if .field = 5 { !by >.routine }
+    !if .field = 6 { !by .hp }
+    !if .field = 7 { !by .attack }
+    !if .field = 8 { !by .defence }
 }
 
 ; The placed actors, a row each in placed.acme: x and y in units, type, direction.
@@ -134,7 +137,7 @@ SPEED_QUARTER = %10001000
     !if .field = 3 { !by .dir }
 }
 
-; Placed by engine.acme at PLACED_DATA.  Only +load_actors reads it.
+; Placed by engine.acme at PLACED_DATA.  Only load_actors reads it.
 !macro actor_data {
 PLACED_X    +placed_table 0
 !if * - PLACED_X != PLACED {
@@ -150,6 +153,9 @@ TYPE_COLOR_B +type_table 2
 TYPE_SPEED   +type_table 3
 TYPE_ROUTINE_LO +type_table 4
 TYPE_ROUTINE_HI +type_table 5
+TYPE_HP      +type_table 6
+TYPE_ATTACK  +type_table 7
+TYPE_DEFENCE +type_table 8
     !if PLACED > PLACED_MAX {
         !error PLACED, " actors are placed, the table holds ", PLACED_MAX
     }
@@ -168,9 +174,6 @@ TYPE_ROUTINE_HI +type_table 5
 
 !macro init_actors {
     jsr build_ground
-    +set HERO_X_INIT >> 1, ACTOR_X
-    +set (HERO_X_INIT & 1) << 7, ACTOR_X_ODD
-    +set HERO_Y_INIT, ACTOR_Y
     +set HERO_0_FRAME, ACTOR_FRAME
     +set HERO_0_COLOR_A, ACTOR_COLOR_A
     +set HERO_0_COLOR_B, ACTOR_COLOR_B
@@ -267,7 +270,8 @@ TYPE_ROUTINE_HI +type_table 5
 
 !macro main_loop {
 MAIN
-    +load_actors
+    +init_hero
+    jsr load_actors
 MAIN_LOOP
     lda FRAME_READY
     bne MAIN_LOOP           ; last_irq has not taken the last one yet
@@ -304,6 +308,10 @@ MAIN_LOOP
 }
     eor #%00111111          ; active low
     and #%00111111
+    ldy HERO_WAITS
+    beq +
+    lda #0
++
     sta STICK
     and #%00001111
     sta ACTOR_DIR           ; actor 0 is the hero
@@ -441,7 +449,9 @@ MAIN_LOOP
     jmp .next_actor
 
 .moved
+    +heal_hurt
     +hero_attack
+    +touch_hero
 
 ; ---- the camera follows the hero ---------------------------------------------
 ; It moves by one step a frame at most, which is as fast as the hero is.
@@ -501,6 +511,15 @@ MAIN_LOOP
     +camera_step DIR_D
 .y_done
 
+    lda HERO_WAITS
+    beq .hero_ready
+    +set HERO_HURT_TIME, ACTOR_HURT ; nobody can hurt the hero before the player sees them
+    lda CAMERA_STEP
+    bne .hero_ready
+    sta HERO_WAITS          ; the camera is there
+.hero_ready
+    jsr random              ; every frame, so that it depends on when the player does something
+
     ; the sprites' flicker phase counts frames of the game, so it stands still when the game does
     inc SPRITE_PHASE
 
@@ -520,6 +539,7 @@ actors_frozen
 
 +actor_routines
 +attack_routines
++load_routine
 +ground_routines
 }
 
@@ -558,11 +578,100 @@ act_patrol !zone {
 }
 
 ;-------------------------------------------------------------------------------
+;   hit points
+;
+;   Everybody has ACTOR_HP, ACTOR_ATTACK and ACTOR_DEFENCE: the hero from here, the others from assets/actors.types.
+;   Who is hurt blinks for a while, cannot be hurt again and, if it is not the hero, does not hurt either.  Without that a
+;   sword would hit in every frame it is out.
+;   Others that lose their last hit point are gone.  The hero starts over where the area begins, with everybody back at
+;   their place.  The camera has to go back there step by step, and the hero waits for it.
+;-------------------------------------------------------------------------------
+
+HERO_HP_INIT      = 40
+HERO_ATTACK_INIT  = 5
+HERO_DEFENCE_INIT = 2
+
+HIT_RANDOM     = %00000011
+HURT_TIME      = 16         ; less than from one swing to the next, so that each can hit
+HERO_HURT_TIME = 50
+HURT_BLINK     = %00000010  ; the bit of ACTOR_HURT that hides it
+; how close is a touch, in ACTOR_X's and ACTOR_Y's units
+TOUCH_X = 2
+TOUCH_Y = 5
+
+; once, at start-up: what load_actors leaves alone
+!macro init_hero {
+    +set HERO_HP_INIT, HERO_HP_MAX
+    +set HERO_ATTACK_INIT, ACTOR_ATTACK
+    +set HERO_DEFENCE_INIT, ACTOR_DEFENCE
+    +set 1, RANDOM
+    lda #0
+    sta HERO_WAITS
+    sta HERO_WEAPON         ; WEAPON_SWORD, as the panel has it
+}
+
+!macro heal_hurt {
+    ldx #ACTORS-1
+-
+    lda ACTOR_HURT, x
+    beq +
+    sec
+    sbc #1
+    sta ACTOR_HURT, x
++
+    dex
+    bpl -
+}
+
+!macro touch_hero {
+    lda ACTOR_HURT
+    bne .done
+    ldy ALIVE
+.next
+    dey
+    bmi .done
+    ldx ACTOR_ORDER, y
+    beq .next               ; the hero
+    cpx #ATTACKS
+    bcs .next
+    lda ACTOR_HURT, x
+    bne .next
+    lda ACTOR_ATTACK, x
+    beq .next               ; harmless
+    lda ACTOR_X, x
+    sec
+    sbc ACTOR_X
+    clc
+    adc #TOUCH_X
+    cmp #2*TOUCH_X + 1
+    bcs .next
+    lda ACTOR_Y, x
+    sec
+    sbc ACTOR_Y
+    clc
+    adc #TOUCH_Y
+    cmp #2*TOUCH_Y + 1
+    bcs .next
+    txa
+    tay
+    ldx #0
+    jsr hurt_actor
+    bcc .done               ; one is enough
+!ifdef SCRIPTED_STICK {
+    +copy HERO_HP_MAX, ACTOR_HP     ; the scripts have to scroll on
+} else {
+    jsr load_actors
+    +set 1, HERO_WAITS
+}
+.done
+}
+
+;-------------------------------------------------------------------------------
 ;   +hero_attack: the sword and the missile
 ;
 ;   An attack is an entry in the actors' tables like any other, so it is sorted and shown like one: actor n's is number
 ;   ATTACKS+n, which says whose it is, and it is only in ACTOR_ORDER while it lasts.  So everybody has one at a time.
-;   Whoever it touches is gone until the area is entered again.
+;   Whoever it touches is hurt, see hurt_actor.
 ;
 ;   sword     out for SWORD_TIME frames, follows the hero and ignores the ground.  The hero can walk meanwhile, but not
 ;             turn.
@@ -577,11 +686,17 @@ act_patrol !zone {
 WEAPON_SWORD   = 0
 WEAPON_MISSILE = 1
 
+SWORD_ATTACK   = 3          ; on top of the hero's own
+MISSILE_ATTACK = 1
+
 SWORD_TIME    = 10
 ATTACK_PAUSE  = 12
 MISSILE_FLIES = $80
 !if SWORD_TIME + ATTACK_PAUSE >= MISSILE_FLIES {
     !error "MISSILE_FLIES has to be the only ATTACK_TIME with bit 7"
+}
+!if HURT_TIME >= SWORD_TIME + ATTACK_PAUSE or HURT_TIME < SWORD_TIME {
+    !error "HURT_TIME makes a sword hit twice, or the next one not at all"
 }
 ; How far the sword's sprite is from the hero's, in ACTOR_X's and ACTOR_Y's units ...
 SWORD_X = 5
@@ -663,6 +778,10 @@ MISSILE_STEP = 2
 
     ; ---- the missile: it starts where the hero is, so that there is no wall it can skip ----
     +set MISSILE_FLIES, ATTACK_TIME
+    lda ACTOR_ATTACK
+    clc
+    adc #MISSILE_ATTACK
+    sta ACTOR_ATTACK + ATTACKS
     sty ACTOR_DIR + ATTACKS
     +set HERO_MISSILE_FRAME, ACTOR_FRAME + ATTACKS
     +set HERO_MISSILE_COLOR_A, ACTOR_COLOR_A + ATTACKS
@@ -748,6 +867,10 @@ MISSILE_STEP = 2
     ; ---- the sword ----
 .draw_sword
     +set SWORD_TIME + ATTACK_PAUSE, ATTACK_TIME
+    lda ACTOR_ATTACK
+    clc
+    adc #SWORD_ATTACK
+    sta ACTOR_ATTACK + ATTACKS
     lda sword_frame, y
     sta ACTOR_FRAME + ATTACKS
     +set HERO_SWORD_UP_COLOR_A, ACTOR_COLOR_A + ATTACKS
@@ -782,7 +905,8 @@ MISSILE_STEP = 2
 }
 
 !macro attack_routines {
-; Take everybody the hero's attack touches out of the order; returns whether there was anybody, with the flags set for it.
+; Hurt everybody the hero's attack touches, and take who dies of it out of the order; returns whether there was anybody,
+; with the flags set for it.
 attack_hits !zone {
     lda #0
     sta .hit
@@ -794,6 +918,8 @@ attack_hits !zone {
     beq .next               ; the hero
     cpx #ATTACKS
     bcs .next
+    lda ACTOR_HURT, x
+    bne .next
     lda ACTOR_X, x
     sec
     sbc ACTOR_X + ATTACKS
@@ -808,12 +934,71 @@ attack_hits !zone {
     adc #ATTACK_REACH_Y
     cmp #2*ATTACK_REACH_Y + 1
     bcs .next
+    sty .position
+    ldy #ATTACKS
+    jsr hurt_actor
+.position = *+1
+    ldy #0
+    bcc +
     jsr remove_actor
++
     +set 1, .hit
     bne .next               ; always
 .done
 .hit = *+1
     lda #0
+    rts
+}
+
+; Actor or attack y hits actor x: attack less defence, but not less than 0, and 0 to HIT_RANDOM on top, but at least 1.
+; Returns with the carry set if x has no hit points left; keeps x and y.
+hurt_actor !zone {
+    lda #HURT_TIME
+    cpx #0
+    bne +
+    lda #HERO_HURT_TIME
++
+    sta ACTOR_HURT, x
+    jsr random
+    and #HIT_RANDOM
+    sta .random
+    lda ACTOR_ATTACK, y
+    sec
+    sbc ACTOR_DEFENCE, x
+    bcs +
+    lda #0
++
+    clc
+.random = *+1
+    adc #0
+    bne +
+    lda #1
++
+    sta .points
+    lda ACTOR_HP, x
+    sec
+.points = *+1
+    sbc #0
+    beq .dead
+    bcc .dead
+    sta ACTOR_HP, x
+    clc
+    rts
+.dead
+    lda #0
+    sta ACTOR_HP, x
+    sec
+    rts
+}
+
+; the next of 255 numbers that go round, in a; keeps x and y
+random !zone {
+    lda RANDOM
+    asl
+    bcc +
+    eor #$1d
++
+    sta RANDOM
     rts
 }
 
@@ -871,16 +1056,25 @@ sword_x
 }
 
 ;-------------------------------------------------------------------------------
-;   +load_actors: everybody at their place, on entering the area
+;   load_actors: everybody at their place, on entering the area and when the hero starts over
 ;-------------------------------------------------------------------------------
 
-!macro load_actors {
+!macro load_routine {
+load_actors !zone {
     ; the hero's attack stays where +hero_attack puts it: the main loop does not move what has no speed
     lda #0
     sta ATTACK_TIME
     sta ACTOR_SPEED + ATTACKS
     sta ACTOR_ROUTINE_HI + ATTACKS
-    sta HERO_WEAPON         ; WEAPON_SWORD, as the panel has it
+    ldx #ACTORS+ATTACKS-1
+-
+    sta ACTOR_HURT, x
+    dex
+    bpl -
+    +set HERO_X_INIT >> 1, ACTOR_X
+    +set (HERO_X_INIT & 1) << 7, ACTOR_X_ODD
+    +set HERO_Y_INIT, ACTOR_Y
+    +copy HERO_HP_MAX, ACTOR_HP
     +set DIR_D, ACTOR_FACING
 
     ldx #PLACED
@@ -918,8 +1112,16 @@ sword_x
     sta ACTOR_ROUTINE_LO+1, x
     lda TYPE_ROUTINE_HI, y
     sta ACTOR_ROUTINE_HI+1, x
+    lda TYPE_HP, y
+    sta ACTOR_HP+1, x
+    lda TYPE_ATTACK, y
+    sta ACTOR_ATTACK+1, x
+    lda TYPE_DEFENCE, y
+    sta ACTOR_DEFENCE+1, x
     dex
     bpl .placed
+}
+    rts
 }
 }
 
@@ -1002,6 +1204,9 @@ sword_x
     tay
 .actor
     ldx ACTOR_ORDER, y
+    lda ACTOR_HURT, x       ; who has just been hurt blinks
+    and #HURT_BLINK
+    bne .next_actor
     lda ACTOR_Y, x
     sec
 .first_row = *+1

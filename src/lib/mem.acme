@@ -85,7 +85,8 @@ AGSP_MARK              = $3a ; -DAGSP_LIMIT only: raster line the AGSP region en
 CAMERA_X               = $3b
 CAMERA_Y               = $3c
 HERO_WEAPON            = $3d ; WEAPON_*, what fire does
-;                        $3e - $3f free
+RANDOM                 = $3e ; never 0, see random in actors.acme
+HERO_WAITS             = $3f ; not 0: the hero starts over, and the camera is still on its way there
 
 ; The actors, indexed by actor 0..ACTORS-1, 0 is the hero; the rest of their tables is at ACTOR_FRAME.
 ACTORS          = 16; at most ATTACKS; each one costs main loop time, see "Measuring the main loop" in CLAUDE.md
@@ -155,7 +156,13 @@ SPRITE_LISTS = $3700; - $37ff, the two display lists, see sprites.acme
 PLACED_MAX      = ACTORS-1;        everybody but the hero
 PLACED_DATA     = $3800; - $39ff
 PLACED_DATA_END = $3a00
-;                 $3a00 - $3b7f free
+; What fighting is about, by actor; not linked, +init_hero and load_actors fill them.
+ACTOR_ATTACK    = $3a00; - $3a1f, what it does by touching; an attack's is the weapon's and its owner's together
+ACTOR_HURT      = $3a20; - $3a3f, frames until it can be hurt again; stays 0 for an attack
+ACTOR_DEFENCE   = $3a40; - $3a4f
+ACTOR_HP        = $3a50; - $3a5f
+HERO_HP_MAX     = $3a60
+;                 $3a61 - $3b7f free
 ; The sprites cut off at the top of the picture, see +clip_sprites; not linked, init_actors clears the last two.
 SEEN_LINES      = $3b80; - $3b97, how many lines are left of a clipped sprite, by position in SEEN_ACTOR
 CLIP_FRAME      = $3b98; - $3b9f, which frame a clip frame pair was made from
